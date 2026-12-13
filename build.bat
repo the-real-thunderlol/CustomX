@@ -2,31 +2,28 @@
 setlocal enabledelayedexpansion
 cd /d "%~dp0"
 
-rem Usage: build.bat          compile every .cpp under this folder into gunsmith.exe
-rem        build.bat run      compile, then launch gunsmith.exe
+rem Usage: build.bat          compile "CustomX Build.exe" and "tests\CustomX Tests.exe"
+rem        build.bat run      compile, then launch the app
+rem        build.bat test     compile, then run the console harness
 
-set "OUT=CustomX Build.exe"
 set "CXXFLAGS=-std=c++17 -O2 -Wall -Wextra"
-set "INCLUDES=-I. -isystem libs\raylib\include -isystem libs\raygui -isystem libs\sqlite"
-set "LIBS=-Llibs\raylib\lib -Llibs\sqlite -lraylib -lsqlite3 -lopengl32 -lgdi32 -lwinmm -static"
+set "INCLUDES=-I. -isystem libs\raylib\include -isystem libs\raygui"
+set "LIBS=-Llibs\raylib\lib -lraylib -lopengl32 -lgdi32 -lwinmm -static"
 
-set "SRC="
-for /r %%f in (*.cpp) do set "SRC=!SRC! "%%f""
-
-if not defined SRC (
-    echo No .cpp files found.
-    exit /b 1
-)
-
-g++ %CXXFLAGS% %INCLUDES% !SRC! -o "%OUT%" %LIBS%
+rem the app: presentation, core and storage in one translation unit
+g++ %CXXFLAGS% %INCLUDES% main.cpp -o "CustomX Build.exe" %LIBS%
 if errorlevel 1 (
-    echo Build failed.
+    echo Build failed: CustomX Build.exe
     exit /b 1
 )
 
-echo Built %OUT%
-if /i "%~1"=="run" "%OUT%"
+rem the console harness, everything test-only lives in tests\: core and storage only, no raylib
+g++ %CXXFLAGS% -I. tests\tests.cpp -o "tests\CustomX Tests.exe" -static
+if errorlevel 1 (
+    echo Build failed: CustomX Tests.exe
+    exit /b 1
+)
 
-
-rem run the app
-"CustomX Build.exe"
+echo Built CustomX Build.exe and tests\CustomX Tests.exe
+if /i "%~1"=="run" "%~dp0CustomX Build.exe"
+if /i "%~1"=="test" "%~dp0tests\CustomX Tests.exe"

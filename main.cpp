@@ -2,35 +2,50 @@
 #include "raymath.h"
 #define RAYGUI_IMPLEMENTATION
 #include "raygui.h"
-#include "sqlite3.h"
-#include <iostream>
+#undef RAYGUI_IMPLEMENTATION // the ui headers include raygui.h again, for its declarations only
 #include <string>
 #include "globals.h"
-#include "gun.h"
+#include "core/workbench.h"
+#include "ui/screens.h"
 
 using namespace std;
 
 int gui () {
+    // data/ and exports/ sit beside the exe, wherever the folder was copied to
+    ChangeDirectory(GetApplicationDirectory());
+
     // make the window
-    // resolution is hardcoded, if resized, whole app will follow this, need to update later
+    // resizable, the globals below are refreshed every frame and the whole app follows them
+    SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT | FLAG_VSYNC_HINT);
     InitWindow(SCREEN_WIDTH, SCREEN_HEIGHT, WINDOW_NAME); // set width, height and the app name
+    SetWindowMinSize(MIN_WIDTH, MIN_HEIGHT); // the bars stop fitting below this
     SetTargetFPS(60); // set fps
-    
-    Gun gun = build_gun();
+    SetExitKey(KEY_NULL); // escape deselects, it does not quit
+
+    Workbench* workbench = new Workbench(); // on the heap, the two history stacks are big
+    ScreenStateMachine screens;
+    screens.open();
 
     while (!WindowShouldClose()) // while the app is open
     {
+        SCREEN_WIDTH  = GetScreenWidth();
+        SCREEN_HEIGHT = GetScreenHeight();
+        screens.update(*workbench);
+
         BeginDrawing();
-        ClearBackground(BLACK);
-        Draw_Gun(gun);
+        ClearBackground(screens.theme.background);
+        screens.drawUI(*workbench);
         EndDrawing();
     }
-    
+
+    // free every mesh, texture and node before the window goes
+    screens.close();
+    delete workbench;
     CloseWindow();
-    return 0;
+    return LIVE_NODES;
 }
 
 int main () {
-    
-    gui ();
+
+    return gui ();
 }
