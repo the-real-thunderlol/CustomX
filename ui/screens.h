@@ -158,6 +158,9 @@ struct ScreenStateMachine {
         arrange();
         if (current == SCREEN_WORKBENCH) {
             bool control = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
+#ifdef __APPLE__
+            control = control || IsKeyDown(KEY_LEFT_SUPER) || IsKeyDown(KEY_RIGHT_SUPER);   // Cmd
+#endif
             if (!typing() && control && IsKeyPressed(KEY_Z)) bench.undo();
             if (!typing() && control && IsKeyPressed(KEY_Y)) bench.redo();
             if (IsKeyPressed(KEY_ESCAPE)) selected = -1;

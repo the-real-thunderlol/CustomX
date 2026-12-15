@@ -1,0 +1,5 @@
+# macOS
+.DS_Store
+/CustomX Build
+/tests/CustomX Tests
+gunsmith.log

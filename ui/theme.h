@@ -2,7 +2,11 @@
 #include "raylib.h"
 #include "raygui.h"
 
+#ifdef __APPLE__
+const char* FONT_FILE = "/System/Library/Fonts/Supplemental/Arial.ttf";
+#else
 const char* FONT_FILE = "C:/Windows/Fonts/segoeui.ttf";    // the built-in font is used where this one is missing
+#endif
 const int   FONT_SIZE = 16;
 
 // the one look of the app, used by the custom drawing and pushed into raygui
