@@ -1,0 +1,11 @@
+type,required,min_length,max_length,min_height,max_height,min_width,max_width,default_length,default_height,default_width
+Receiver,1,120,210,30,52,24,38,160,40,30
+Barrel,1,60,120,8,14,8,14,90,10,10
+Magazine,1,32,58,42,78,18,28,45,60,22
+Trigger,1,4,7,12,20,6,10,5,15,8
+Grip,1,32,58,36,64,22,32,45,50,26
+Stock,0,85,155,40,70,24,38,120,55,30
+Muzzle,0,20,40,12,24,12,24,30,18,18
+Optic,0,56,104,16,30,20,34,80,22,26
+Handguard,0,100,180,22,40,24,38,140,30,30
+Foregrip,0,14,26,32,58,18,28,20,45,22
