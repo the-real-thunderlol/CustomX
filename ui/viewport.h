@@ -17,16 +17,14 @@ const float CAMERA_EASE   = 12;     // how fast the camera catches up with the m
 const float EXPLODE_EASE  = 7;      // how fast the parts fly apart and back
 const float CLICK_SLOP    = 4;      // pixels the mouse may travel and still count as a click
 const float CALLOUT_ROW   = 22;
+const float CALLOUT_EDGE  = 8;      // labels stay this far inside the viewport
+const float OPTIC_CLEAR   = 14;     // between the receiver's label and the optic
+const float TRIGGER_DROP  = 12;     // extra room under the trigger's label neighbours
 const int   SUPERSAMPLE   = 2;      // the viewport is rendered at twice its size and scaled down, for smooth edges
 const float GRID_DROP     = -1.3f;  // the floor grid, below the longest magazine even when exploded
 const int   GRID_LINES    = 14;
 const float GRID_STEP     = 0.5f;
 const Vector3 VIEW_CENTRE = {1.6f, 0.1f, 0};   // the middle of a full rifle
-
-// studio backdrop: charcoal top and bottom, a soft slate glow in the middle
-const Color BACKDROP_TOP    = {20, 22, 26, 255};
-const Color BACKDROP_BOTTOM = {9, 10, 12, 255};
-const Color BACKDROP_GLOW   = {50, 56, 66, 255};
 
 // studio lighting in the fragment shader, all in world space:
 // a warm key from above the camera's left shoulder, a cool rim from behind, a faint bounce from below,
@@ -111,6 +109,7 @@ struct Viewport3D {
     int built_revision = -1;                            // the gun revision the meshes were built from
     Vector2 pressed_at = {0, 0};
     bool orbiting = false;
+    bool labels = true;                                 // the callouts, switched by the pill in the corner
     int view_loc = -1, key_loc = -1, rim_loc = -1;       // lighting uniforms, set every frame from the camera
 
     // a label pill, the point on the part it belongs to, and which way it was pushed off the part
@@ -118,6 +117,7 @@ struct Viewport3D {
         Rectangle rect;
         Vector2 anchor;
         float side;     // -1 above the part, +1 below it
+        bool shown;     // false while the part is out of view
     };
 
     void open () {
@@ -272,25 +272,81 @@ struct Viewport3D {
         callout.anchor = toScreen(centre);
         callout.side = below ? 1.0f : -1.0f;
         Vector2 off = toScreen(edge);
-        float width = theme.measure(PART_TYPE_NAMES[part.type]) + 14, height = CALLOUT_ROW - 4;
+        float width = theme.measureSmall(PART_TYPE_NAMES[part.type]) + 14, height = CALLOUT_ROW - 4;
         float y = below ? off.y + 12 : off.y - 12 - height;
         callout.rect = {off.x - width / 2, y, width, height};
+
+        Vector3 to_part = Vector3Subtract(To_Scene(centre), camera.position);
+        bool ahead = Vector3DotProduct(to_part, Vector3Subtract(camera.target, camera.position)) > 0;
+        callout.shown = ahead && CheckCollisionPointRec(callout.anchor, bounds);
         return callout;
     }
 
-    Rectangle calloutRect (const Placed_Part& placed, const Theme& theme) {
-        return placeCallout(placed, theme).rect;
+    // the receiver's label moves towards the stock until it is clear of the optic, and points at the rear of the receiver
+    void clearOptic (Callout& label, const Placed_Part& receiver, const Placed_Part& optic) {
+        Bounds box = Layout::bounds(optic);
+        float left = 1e9f, right = -1e9f;
+        for (int n = 0; n < 8; n++) {
+            float x = toScreen({n & 1 ? box.max.x : box.min.x, n & 2 ? box.max.y : box.min.y, n & 4 ? box.max.z : box.min.z}).x;
+            left = fminf(left, x);
+            right = fmaxf(right, x);
+        }
+        Position rear = receiver.at, front = receiver.at;
+        rear.y = front.y = receiver.at.y + receiver.part->fit_height / 2;
+        rear.x += receiver.part->fit_length * 0.12f;
+        front.x += receiver.part->fit_length;
+        label.anchor = toScreen(rear);
+
+        float on_left = left - OPTIC_CLEAR - label.rect.width, on_right = right + OPTIC_CLEAR;
+        bool go_right = toScreen(front).x <= label.anchor.x;
+        if (go_right && on_right + label.rect.width > bounds.x + bounds.width - CALLOUT_EDGE) go_right = false;
+        else if (!go_right && on_left < bounds.x + CALLOUT_EDGE) go_right = true;
+        label.rect.x = go_right ? fmaxf(on_right, label.anchor.x - label.rect.width / 2)
+                                : fminf(on_left, label.anchor.x - label.rect.width / 2);
+    }
+
+    // the trigger is tiny and sits between the magazine and the grip, so its label hangs a row below theirs,
+    // and theirs step aside to let its leader through
+    static void dropTrigger (Callout& trigger, Callout& other) {
+        float line = trigger.anchor.x, room = 7;
+        if (other.rect.x < line + room && other.rect.x + other.rect.width > line - room) {
+            other.rect.x = other.anchor.x < line ? line - room - other.rect.width : line + room;
+        }
+        float reach = fminf(trigger.rect.x + trigger.rect.width, other.rect.x + other.rect.width) - fmaxf(trigger.rect.x, other.rect.x);
+        if (reach > -TRIGGER_DROP) trigger.rect.y = fmaxf(trigger.rect.y, other.rect.y + other.rect.height + TRIGGER_DROP);
+    }
+
+    Rectangle labelToggle (const Theme& theme) const {
+        return {bounds.x + 10, bounds.y + 10, ceilf(theme.measureSmall("Labels")) + 32, 22};
+    }
+
+    // inside the viewport and off the labels switch
+    void keepInside (Rectangle& rect, const Theme& theme) const {
+        rect.x = Clamp(rect.x, bounds.x + CALLOUT_EDGE, bounds.x + bounds.width - CALLOUT_EDGE - rect.width);
+        rect.y = Clamp(rect.y, bounds.y + CALLOUT_EDGE, bounds.y + bounds.height - CALLOUT_EDGE - rect.height);
+        Rectangle corner = labelToggle(theme);
+        if (CheckCollisionRecs(rect, corner)) rect.y = corner.y + corner.height + 4;
     }
 
     // every label, then a few passes pushing overlapping ones apart, away from their parts
     vector<Callout> layoutCallouts (const vector<Placed_Part>& placed, const Theme& theme) {
         vector<Callout> callouts;
-        for (const Placed_Part& part : placed) callouts.push_back(placeCallout(part, theme));
+        int at[PART_TYPE_COUNT];
+        for (int& index : at) index = -1;
+        for (const Placed_Part& part : placed) {
+            at[part.part->type] = (int)callouts.size();
+            callouts.push_back(placeCallout(part, theme));
+        }
+        if (at[RECEIVER] >= 0 && at[OPTIC] >= 0) clearOptic(callouts[at[RECEIVER]], placed[at[RECEIVER]], placed[at[OPTIC]]);
+        if (at[TRIGGER] >= 0 && at[MAGAZINE] >= 0) dropTrigger(callouts[at[TRIGGER]], callouts[at[MAGAZINE]]);
+        if (at[TRIGGER] >= 0 && at[GRIP] >= 0)     dropTrigger(callouts[at[TRIGGER]], callouts[at[GRIP]]);
+
         const float pad = 3;
         for (int pass = 0; pass < 8; pass++) {
             bool moved = false;
             for (size_t i = 0; i < callouts.size(); i++) {
                 for (size_t j = i + 1; j < callouts.size(); j++) {
+                    if (!callouts[i].shown || !callouts[j].shown) continue;
                     Rectangle& a = callouts[i].rect;
                     Rectangle& b = callouts[j].rect;
                     float overlap_x = fminf(a.x + a.width, b.x + b.width) - fmaxf(a.x, b.x) + pad;
@@ -310,6 +366,20 @@ struct Viewport3D {
             }
             if (!moved) break;
         }
+
+        ////// labels pulled back in from an edge may land on each other, restack those towards the middle
+        for (size_t i = 0; i < callouts.size(); i++) {
+            Rectangle& rect = callouts[i].rect;
+            keepInside(rect, theme);
+            float inward = rect.y < bounds.y + bounds.height / 2 ? 1.0f : -1.0f;
+            for (size_t tries = 0, j = 0; j < i && tries < 40; j++) {
+                const Rectangle& other = callouts[j].rect;
+                if (!callouts[j].shown || !CheckCollisionRecs(rect, other)) continue;
+                rect.y = inward > 0 ? other.y + other.height + pad : other.y - rect.height - pad;
+                tries++;
+                j = (size_t)-1;     // a new place, check it against all of them again
+            }
+        }
         return callouts;
     }
 
@@ -317,8 +387,8 @@ struct Viewport3D {
     int pick (WeaponTree& tree, Vector2 mouse, const Theme& theme) {
         vector<Placed_Part> placed = Layout::placeAll(tree, gap);
         vector<Callout> callouts = layoutCallouts(placed, theme);
-        for (size_t i = 0; i < placed.size(); i++) {
-            if (CheckCollisionPointRec(mouse, callouts[i].rect)) return placed[i].part->type;
+        for (size_t i = 0; labels && i < placed.size(); i++) {
+            if (callouts[i].shown && CheckCollisionPointRec(mouse, callouts[i].rect)) return placed[i].part->type;
         }
 
         Ray ray = GetScreenToWorldRayEx({mouse.x - bounds.x, mouse.y - bounds.y}, camera, (int)bounds.width, (int)bounds.height);
@@ -342,7 +412,9 @@ struct Viewport3D {
 
         if (inside) zoom(GetMouseWheelMove());
         if (inside && IsMouseButtonDown(MOUSE_BUTTON_MIDDLE)) pan(moved.x, moved.y);
-        if (inside && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+        bool on_toggle = CheckCollisionPointRec(mouse, labelToggle(theme));
+        if (on_toggle && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) labels = !labels;
+        else if (inside && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
             orbiting = true;
             pressed_at = mouse;
         }
@@ -380,10 +452,10 @@ struct Viewport3D {
     }
 
     // dark studio sweep with a soft slate glow behind the gun
-    void drawBackdrop () {
+    void drawBackdrop (const Theme& theme) {
         int w = target.texture.width, h = target.texture.height;
-        DrawRectangleGradientV(0, 0, w, h, BACKDROP_TOP, BACKDROP_BOTTOM);
-        Color glow = BACKDROP_GLOW, clear = BACKDROP_GLOW;
+        DrawRectangleGradientV(0, 0, w, h, theme.backdrop_top, theme.backdrop_bottom);
+        Color glow = theme.backdrop_glow, clear = theme.backdrop_glow;
         clear.a = 0;
         DrawCircleGradient(w / 2, (int)(h * 0.45f), fmaxf((float)w, (float)h) * 0.62f, glow, clear);
     }
@@ -423,8 +495,8 @@ struct Viewport3D {
         aimLights();
 
         BeginTextureMode(target);
-        ClearBackground(BACKDROP_BOTTOM);   // clears the depth buffer too
-        drawBackdrop();
+        ClearBackground(theme.backdrop_bottom);   // clears the depth buffer too
+        drawBackdrop(theme);
         BeginMode3D(camera);
         drawFloor(theme);
         for (const Placed_Part& part : placed) {
@@ -438,25 +510,42 @@ struct Viewport3D {
         EndTextureMode();
         DrawTexturePro(target.texture, {0, 0, (float)target.texture.width, -(float)target.texture.height}, bounds, {0, 0}, 0, WHITE);
 
-        ////// callouts after the 3D pass: a leader from the pill to a dot on the part's centre
-        vector<Callout> callouts = layoutCallouts(placed, theme);
         BeginScissorMode((int)bounds.x, (int)bounds.y, (int)bounds.width, (int)bounds.height);
+        if (labels) drawCallouts(placed, selected, theme);
+        drawLabelToggle(theme);
+        EndScissorMode();
+    }
+
+    ////// callouts after the 3D pass: a leader from the pill to a dot on the part, then the pills over the leaders
+    void drawCallouts (const vector<Placed_Part>& placed, int selected, const Theme& theme) {
+        vector<Callout> callouts = layoutCallouts(placed, theme);
         for (size_t i = 0; i < placed.size(); i++) {
             const Callout& c = callouts[i];
+            if (!c.shown) continue;
             bool chosen = placed[i].part->type == selected;
             Color line = chosen ? theme.accent : Fade(theme.muted, 0.7f);
-            Vector2 foot = {c.rect.x + c.rect.width / 2, c.side > 0 ? c.rect.y : c.rect.y + c.rect.height};
+            Vector2 foot = {c.rect.x + c.rect.width / 2, c.rect.y > c.anchor.y ? c.rect.y : c.rect.y + c.rect.height};
             DrawLineEx(foot, c.anchor, 1.0f, Fade(line, 0.8f));
             DrawCircleV(c.anchor, 2.5f, line);
         }
         for (size_t i = 0; i < placed.size(); i++) {
             const Callout& c = callouts[i];
+            if (!c.shown) continue;
             bool chosen = placed[i].part->type == selected;
             DrawRectangleRounded(c.rect, 1.0f, 8, Fade(theme.panel, 0.90f));
             DrawRectangleRoundedLinesEx(c.rect, 1.0f, 8, 1.0f, chosen ? theme.accent : Fade(theme.border, 0.9f));
-            float text_y = c.rect.y + (c.rect.height - theme.font.baseSize) / 2;
-            theme.write(PART_TYPE_NAMES[placed[i].part->type], c.rect.x + 7, text_y, chosen ? theme.accent : theme.text);
+            theme.writeSmall(PART_TYPE_NAMES[placed[i].part->type], c.rect.x + 7, theme.middle(c.rect, true), chosen ? theme.accent : theme.text);
         }
-        EndScissorMode();
+    }
+
+    void drawLabelToggle (const Theme& theme) const {
+        Rectangle pill = labelToggle(theme);
+        bool over = Theme::hot(pill);
+        DrawRectangleRounded(pill, 1.0f, 8, Fade(over ? theme.control : theme.panel, 0.85f));
+        DrawRectangleRoundedLinesEx(pill, 1.0f, 8, 1.0f, over ? theme.muted : theme.border);
+        Vector2 dot = {pill.x + 13, pill.y + pill.height / 2};
+        if (labels) DrawCircleV(dot, 3.5f, theme.accent);
+        else        DrawRing(dot, 2.5f, 3.5f, 0, 360, 16, theme.muted);
+        theme.writeSmall("Labels", pill.x + 22, theme.middle(pill, true), labels ? theme.text : theme.muted);
     }
 };
