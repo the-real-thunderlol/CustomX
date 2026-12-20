@@ -22,6 +22,7 @@ const float BAR_HEIGHT     = 46;    // top bar of every screen
 const float STATUS_HEIGHT  = 26;    // status strip, the last row of every screen
 const float BOTTOM_HEIGHT  = 46 + STATUS_HEIGHT;    // save and export above the status strip
 const float PANEL_WIDTH    = 300;   // right panel
+const float SWATCH_HEIGHT  = 30;
 const float PICKER_HEIGHT  = 84;    // at the smallest window, taller when there is room
 const float PICKER_GROWTH  = 40;
 const float TABLE_ROW      = 20;    // one slot of the compare table
@@ -92,6 +93,7 @@ struct ScreenStateMachine {
     bool selected_only = false;
     Color picked = WHITE;               // colour picker value, committed when the mouse lets go
     bool picking = false;
+    bool custom_open = false;           // the picker under the swatches, folded away until asked for
     char saved_search[TEXT_LIMIT] = "";
     bool saved_edit = false;
     int saved_scroll = 0;
@@ -163,12 +165,12 @@ struct ScreenStateMachine {
     }
 
     // raygui runs the list (scrolling, hover, selection), the rows are drawn here in columns
-    void listView (Rectangle area, const vector<ListRow>& rows, int& scroll, int& active, const char* nothing) {
+    void listView (Rectangle area, const vector<ListRow>& rows, int& scroll, int& active, const char* nothing, const char* advice) {
         int count = (int)rows.size();
         int visible = min((int)area.height / LIST_ROW, count);
         if (scroll < 0 || scroll > count - visible) scroll = 0;
 
-        DrawRectangleRec(area, theme.background);
+        Theme::fill(area, theme.background);
         for (int i = 1; i < visible; i += 2) {
             DrawRectangleRec({area.x, area.y + 1 + i * LIST_ROW, area.width, (float)LIST_ROW}, theme.stripe);
         }
@@ -197,7 +199,7 @@ struct ScreenStateMachine {
             line.width = end - line.x;
             theme.label(line, row.name, i == active ? theme.accent : theme.text);
         }
-        if (count == 0) theme.label({area.x + 8, area.y + 1, area.width - 16, (float)LIST_ROW}, nothing, theme.muted, true);
+        if (count == 0) theme.emptyState(area, GLYPH_TRAY, nothing, advice);
     }
 
     bool typing () {
@@ -212,8 +214,7 @@ struct ScreenStateMachine {
     // the strip along the bottom: a coloured dot, what the last action did, and the frame rate
     void drawStatus (Workbench& bench) {
         Rectangle strip = {0, SCREEN_HEIGHT - STATUS_HEIGHT, (float)SCREEN_WIDTH, STATUS_HEIGHT};
-        theme.bar(strip, false);
-        DrawRectangleRec({strip.x, strip.y + 1, strip.width, strip.height - 1}, theme.panel);      // a shade up from the bar above it
+        DrawRectangleRec(strip, theme.panel);       // a shade up from the bar above it
         const char* fps = TextFormat("%d FPS", GetFPS());
         float fps_x = SCREEN_WIDTH - theme.measureSmall(fps) - GAP - 4;
         theme.writeSmall(fps, fps_x, theme.middle(strip, true), theme.muted);
@@ -226,7 +227,7 @@ struct ScreenStateMachine {
 
     // top bar of the library and compare screens, true when Back is clicked
     bool titleBar (const char* title) {
-        theme.bar({0, 0, (float)SCREEN_WIDTH, BAR_HEIGHT}, true);
+        theme.bar({0, 0, (float)SCREEN_WIDTH, BAR_HEIGHT});
         theme.write(title, GAP + 4, theme.middle({0, 0, 0, BAR_HEIGHT}), theme.text);
         float width = theme.buttonWidth("Back");
         return theme.button({SCREEN_WIDTH - GAP - width, (BAR_HEIGHT - CONTROL_HEIGHT) / 2, width, CONTROL_HEIGHT}, "Back");
@@ -261,6 +262,7 @@ struct ScreenStateMachine {
         if (shown == SCREEN_LIBRARY)   drawLibrary(bench);
         if (shown == SCREEN_COMPARE)   drawCompare(bench);
         drawStatus(bench);
+        theme.drawTip();
     }
 
     ////// workbench screen
@@ -286,16 +288,18 @@ struct ScreenStateMachine {
 
     // generate | one part | view and history, Library at the right end. returns where the slot dropdown goes
     Rectangle drawTopBar (Workbench& bench) {
-        theme.bar({0, 0, (float)SCREEN_WIDTH, BAR_HEIGHT}, true);
-        const char* fixed[] = {"Generate Weapon", "Generate Part", "Explode", "Reset Camera", "Undo", "Redo", "Clear All", "Library"};
-        const float type_width = 122;
-        float used = type_width + GAP + 4 * (1 + GAP) + 2 * GAP;        // every width but the seed box, which takes what is left
-        for (const char* label : fixed) used += theme.buttonWidth(label) + GAP;
-        float seed_width = Clamp(SCREEN_WIDTH - used - GAP, 80, 200);
+        theme.bar({0, 0, (float)SCREEN_WIDTH, BAR_HEIGHT});
+        const float type_width = 118, square = CONTROL_HEIGHT;
+        const float weapon  = theme.buttonWidth("Generate Weapon", GLYPH_DICE), part = theme.buttonWidth("Generate Part");
+        const float explode = theme.buttonWidth("Explode", GLYPH_LAYERS), camera = theme.buttonWidth("Reset Camera", GLYPH_RESET);
+        const float clear   = theme.buttonWidth("Clear All"), library = theme.buttonWidth("Library", GLYPH_GRID);
+        // the seed box takes what is left: nine controls and four hairlines, a gap after each and one in front
+        float used = weapon + type_width + part + explode + camera + 2 * square + clear + library + 4 + 14 * GAP + GAP;
+        float seed_width = Clamp(SCREEN_WIDTH - used, 80, 320);
 
         Cursor top = {GAP, (BAR_HEIGHT - CONTROL_HEIGHT) / 2};
-        theme.textBox(top.right(seed_width), seed_text, TEXT_LIMIT, seed_edit, "Random seed");
-        if (theme.button(top.right(theme.buttonWidth("Generate Weapon")), "Generate Weapon", LOOK_PRIMARY)) {
+        theme.textBox(top.right(seed_width), seed_text, TEXT_LIMIT, seed_edit, "Random", "SEED");
+        if (theme.button(top.right(weapon), "Generate Weapon", LOOK_PRIMARY, GLYPH_DICE)) {
             string seed = seed_text;
             bench.generate(seed);
             setText(seed_text, TEXT_LIMIT, seed);       // a blank seed comes back as the random one
@@ -303,7 +307,7 @@ struct ScreenStateMachine {
         top.split(theme);
 
         Rectangle type_box = top.right(type_width);
-        if (theme.button(top.right(theme.buttonWidth("Generate Part")), "Generate Part")) {
+        if (theme.button(top.right(part), "Generate Part")) {
             string seed = seed_text;
             bench.generatePart((PartType)type_choice, seed);
             setText(seed_text, TEXT_LIMIT, seed);
@@ -312,24 +316,33 @@ struct ScreenStateMachine {
         top.split(theme);
 
         bool exploded = bench.exploded;
-        theme.toggle(top.right(theme.buttonWidth("Explode")), "Explode", exploded);
+        theme.toggle(top.right(explode), "Explode", exploded, GLYPH_LAYERS);
         if (exploded != bench.exploded) bench.toggleExplode();
-        if (theme.button(top.right(theme.buttonWidth("Reset Camera")), "Reset Camera")) viewport.reset();
+        if (theme.button(top.right(camera), "Reset Camera", LOOK_PLAIN, GLYPH_RESET)) viewport.reset();
         top.split(theme);
-        if (theme.button(top.right(theme.buttonWidth("Undo")), "Undo")) bench.undo();
-        if (theme.button(top.right(theme.buttonWidth("Redo")), "Redo")) bench.redo();
-        if (theme.button(top.right(theme.buttonWidth("Clear All")), "Clear All")) bench.clearAll();
+#ifdef __APPLE__
+        const char* undo_tip = "Undo (Cmd+Z)";
+        const char* redo_tip = "Redo (Cmd+Y)";
+#else
+        const char* undo_tip = "Undo (Ctrl+Z)";
+        const char* redo_tip = "Redo (Ctrl+Y)";
+#endif
+        Rectangle undo = top.right(square), redo = top.right(square);
+        if (theme.button(undo, "", LOOK_PLAIN, GLYPH_UNDO)) bench.undo();
+        if (theme.button(redo, "", LOOK_PLAIN, GLYPH_REDO)) bench.redo();
+        theme.explain(undo, undo_tip);
+        theme.explain(redo, redo_tip);
+        if (theme.button(top.right(clear), "Clear All")) bench.clearAll();
 
-        float library = theme.buttonWidth("Library");
         top.x = SCREEN_WIDTH - GAP - library;
         theme.divider(top.x - GAP - 1, top.y + 3, CONTROL_HEIGHT - 6);
-        if (theme.button(top.right(library), "Library")) current = SCREEN_LIBRARY;
+        if (theme.button(top.right(library), "Library", LOOK_PLAIN, GLYPH_GRID)) current = SCREEN_LIBRARY;
         return type_box;
     }
 
-    // save on the left, export on the right, the path box takes what is left
+    // save on the left, export on the right, the two text boxes share what is left
     void drawBottomBar (Workbench& bench) {
-        theme.bar({0, SCREEN_HEIGHT - BOTTOM_HEIGHT, (float)SCREEN_WIDTH, BOTTOM_HEIGHT}, false);
+        theme.bar({0, SCREEN_HEIGHT - BOTTOM_HEIGHT, (float)SCREEN_WIDTH, BOTTOM_HEIGHT});
         string default_now = string("exports/") + (gun_name[0] != '\0' ? gun_name : bench.seed.empty() ? "gun" : bench.seed.c_str()) + ".glb";
         if (!path_edit && default_path == export_path) setText(export_path, PATH_LIMIT, default_now);
         default_path = default_now;
@@ -343,20 +356,34 @@ struct ScreenStateMachine {
             at.x += width + GAP;
         };
 
-        at.x += theme.header("SAVE", at.x, header_y) + 12;
-        caption("Gun name");
-        theme.textBox(at.right(150), gun_name, TEXT_LIMIT, name_edit, "Required");
-        if (theme.button(at.right(theme.buttonWidth("Save Gun")), "Save Gun")) bench.saveGun(gun_name);
-        at.split(theme);
+        ////// the fixed widths first, then the name and the path split the rest, neither longer than it needs
+        auto small = [&](const char* words) { return ceilf(theme.measureSmall(words)) + GAP; };
+        const float title = 12, around = 6;         // after a group title, and extra air on both sides of the hairline
+        const float save_title = ceilf(theme.headerWidth("SAVE")) + title, export_title = ceilf(theme.headerWidth("EXPORT")) + title;
+        const float save = theme.buttonWidth("Save Gun", GLYPH_FLOPPY), part_only = theme.buttonWidth("Part only");
+        const float glb = theme.buttonWidth("Export GLB", GLYPH_EXPORT), obj = theme.buttonWidth("Export OBJ", GLYPH_EXPORT);
+        float save_fixed = at.x + save_title + small("Gun name") + GAP + save + GAP + around;
+        float export_fixed = 1 + GAP + around + export_title + small("Export path") + 3 * GAP + part_only + glb + obj + GAP;
+        float room = SCREEN_WIDTH - save_fixed - export_fixed;
+        float name_width = Clamp(room * 0.44f, 120, 240), path_width = Clamp(room - name_width, 120, 340);
 
-        at.x += theme.header("EXPORT", at.x + 4, header_y) + 16;
+        theme.header("SAVE", at.x, header_y);
+        at.x += save_title;
+        caption("Gun name");
+        theme.textBox(at.right(floorf(name_width)), gun_name, TEXT_LIMIT, name_edit, "Name this build...");
+        if (theme.button(at.right(save), "Save Gun", LOOK_PLAIN, GLYPH_FLOPPY)) bench.saveGun(gun_name);
+
+        at.x = floorf(SCREEN_WIDTH - export_fixed - path_width);       // flush right, also where a wide window leaves room over
+        at.split(theme);
+        at.x += around;
+        theme.header("EXPORT", at.x, header_y);
+        at.x += export_title;
         caption("Export path");
-        float part_only = theme.buttonWidth("Part only"), glb = theme.buttonWidth("Export GLB"), obj = theme.buttonWidth("Export OBJ");
-        theme.textBox(at.right(SCREEN_WIDTH - GAP - at.x - part_only - glb - obj - 3 * GAP), export_path, PATH_LIMIT, path_edit, "exports/gun.glb");
+        theme.textBox(at.right(floorf(path_width)), export_path, PATH_LIMIT, path_edit, "exports/gun.glb");
         theme.toggle(at.right(part_only), "Part only", selected_only);
         int target = selected_only ? selected : WHOLE_GUN;     // nothing selected exports the whole gun
-        if (theme.button(at.right(glb), "Export GLB")) bench.exportGlb(export_path, target);
-        if (theme.button(at.right(obj), "Export OBJ")) bench.exportObj(export_path, target);
+        if (theme.button(at.right(glb), "Export GLB", LOOK_PLAIN, GLYPH_EXPORT)) bench.exportGlb(export_path, target);
+        if (theme.button(at.right(obj), "Export OBJ", LOOK_PLAIN, GLYPH_EXPORT)) bench.exportObj(export_path, target);
     }
 
     ////// right panel: the selected part on top, the saved parts for its slot always listed underneath
@@ -372,20 +399,19 @@ struct ScreenStateMachine {
 
     void drawPanel (Workbench& bench) {
         DrawRectangleRec({SCREEN_WIDTH - PANEL_WIDTH, BAR_HEIGHT, PANEL_WIDTH, SCREEN_HEIGHT - BAR_HEIGHT - BOTTOM_HEIGHT}, theme.background);
-        theme.divider(SCREEN_WIDTH - PANEL_WIDTH, BAR_HEIGHT, SCREEN_HEIGHT - BAR_HEIGHT - BOTTOM_HEIGHT);
         float y = BAR_HEIGHT + GAP;
         Gun_Part* part = selected >= 0 ? bench.tree.find((PartType)selected) : NULL;
-        if (part == NULL) picking = false;
+        if (part == NULL) picking = custom_open = false;
 
         drawSelected(bench, part, y);
         if (part != NULL) {
             drawFinish(bench, *part, y);
 
-            Rectangle row = section(y, SMALL_CONTROL, "ACTIONS");
-            Cursor buttons = {row.x, row.y, SMALL_CONTROL};
-            float half = (row.width - GAP) / 2;
-            if (theme.button(buttons.right(half), "Remove", LOOK_DANGER)) bench.strip((PartType)selected);
-            if (theme.button(buttons.right(half), "Save Part")) bench.savePart((PartType)selected);
+            Cursor buttons = {SCREEN_WIDTH - PANEL_WIDTH + GAP, y};        // straight on the sidebar, no card around them
+            float half = (PANEL_WIDTH - 3 * GAP) / 2;
+            if (theme.button(buttons.right(half), "Remove", LOOK_DANGER, GLYPH_TRASH)) bench.strip((PartType)selected);
+            if (theme.button(buttons.right(half), "Save Part", LOOK_PLAIN, GLYPH_BOOKMARK)) bench.savePart((PartType)selected);
+            y += CONTROL_HEIGHT + GAP;
         }
         drawSaved(bench, y);
     }
@@ -415,45 +441,68 @@ struct ScreenStateMachine {
 
         const char* axis[3] = {"L", "H", "W"};
         float size[3] = {part->fit_length, part->fit_height, part->fit_width};
-        float width = floorf((area.width - 2 * GAP) / 3);
+        const float between = 6, inset = 7;
+        float width = floorf((area.width - 2 * between) / 3);
+        float unit = theme.measureSmall("mm");
         for (int i = 0; i < 3; i++) {
-            Rectangle box = {area.x + i * (width + GAP), area.y + line + GAP, width, pill};
-            theme.box(box, theme.background, theme.border);
-            theme.writeSmall(axis[i], box.x + 8, theme.middle(box, true), theme.muted);
+            Rectangle box = {area.x + i * (width + between), area.y + line + GAP, width, pill};
+            Theme::fill(box, theme.background);
+            theme.writeSmall(axis[i], box.x + inset, theme.middle(box, true), theme.muted);
             const char* value = TextFormat("%.1f", size[i]);
-            theme.writeSmall(value, box.x + box.width - 8 - theme.measureSmall(value), theme.middle(box, true), theme.text);
+            float unit_x = box.x + box.width - inset - unit;
+            theme.writeSmall("mm", unit_x, theme.middle(box, true), theme.muted);
+            theme.writeSmall(value, unit_x - 3 - theme.measureSmall(value), theme.middle(box, true), theme.text);
         }
     }
 
-    // quick swatches over the picker. the picker makes one edit per drag instead of one per frame
+    // quick swatches, and under them the picker while Custom is open. the picker makes one edit per drag instead of one per frame
     void drawFinish (Workbench& bench, const Gun_Part& part, float& y) {
-        const float chip = 22;
+        const float between = 6, ring = 3;
+        const bool open = custom_open;      // a click on the button below counts from the next frame
         float height = PICKER_HEIGHT + Clamp((SCREEN_HEIGHT - 600) * 0.4f, 0, PICKER_GROWTH);
-        Rectangle area = section(y, chip + GAP + height, "FINISH");
-
+        Rectangle area = section(y, SWATCH_HEIGHT + (open ? GAP + height : 0), "FINISH");
         Part_Color color = part.color;      // read before a click below recolours the part
-        string finish = TextFormat("#%02X%02X%02X", color.r, color.g, color.b);
-        float width = floorf((area.width - (SWATCH_COUNT - 1) * 6) / SWATCH_COUNT);
-        int clicked = -1;
-        for (int i = 0; i < SWATCH_COUNT; i++) {
-            if (Same_Color(color, SWATCHES[i].color)) finish = SWATCHES[i].name;
-        }
-        for (int i = 0; i < SWATCH_COUNT; i++) {
-            Rectangle box = {area.x + i * (width + 6), area.y, width, chip};
-            bool over = Theme::hot(box), worn = Same_Color(color, SWATCHES[i].color);
-            theme.box(box, To_Color(SWATCHES[i].color), worn ? theme.accent : over ? theme.text : theme.muted);
-            if (over) finish = SWATCHES[i].name;
-            if (GuiLabelButton(box, "")) clicked = i;
-        }
-        float right = area.x + area.width;
-        theme.writeSmall(finish.c_str(), right - theme.measureSmall(finish.c_str()), area.y - HEADER_HEIGHT - HEADER_GAP, theme.text);
 
-        Rectangle hue_and_all = {area.x, area.y + chip + GAP, area.width, height};
-        Rectangle picker = hue_and_all;
-        picker.width -= GuiGetStyle(COLORPICKER, HUEBAR_WIDTH) + GuiGetStyle(COLORPICKER, HUEBAR_PADDING);
-        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && Theme::hot(hue_and_all)) picking = true;
-        if (!picking) picked = To_Color(color);
-        GuiColorPicker(picker, NULL, &picked);
+        int clicked = -1, worn = -1;
+        float width = floorf((area.width - (SWATCH_COUNT - 1) * between) / SWATCH_COUNT);
+        for (int i = 0; i < SWATCH_COUNT; i++) {
+            Rectangle box = {area.x + i * (width + between), area.y, width, SWATCH_HEIGHT}, chip = box;
+            bool over = Theme::hot(box);
+            if (Same_Color(color, SWATCHES[i].color)) {
+                worn = i;
+                theme.box(box, theme.panel, theme.accent, CARD_RADIUS);
+                DrawRectangleRoundedLinesEx({box.x + 1, box.y + 1, box.width - 2, box.height - 2}, 0.36f, 6, 1, theme.accent);
+                chip = {box.x + ring + 1, box.y + ring + 1, box.width - 2 * ring - 2, box.height - 2 * ring - 2};
+            }
+            Color paint = To_Color(SWATCHES[i].color);
+            Theme::box(chip, paint, ColorBrightness(paint, over ? 0.45f : 0.12f), chip.width < box.width ? CONTROL_RADIUS - 1 : CARD_RADIUS);   // a lit edge, so black still reads on the card
+            if (GuiLabelButton(box, "")) clicked = i;
+            theme.explain(box, SWATCHES[i].name);
+        }
+
+        ////// header row: what the part wears now, and the switch for the picker
+        float header_y = area.y - HEADER_HEIGHT - HEADER_GAP;
+        const char* label = open ? "Done" : "Custom...";
+        float button_width = ceilf(theme.measureSmall(label)) + 16;
+        Rectangle button = {area.x + area.width - button_width, header_y - 4, button_width, 22};
+        bool over = Theme::hot(button);
+        if (open) theme.box(button, theme.accent_tint, over ? theme.accent_hover : theme.accent);
+        else      Theme::fill(button, over ? theme.focused : theme.control);
+        theme.writeSmall(label, button.x + 8, theme.middle(button, true), open ? theme.accent : theme.text);
+        if (GuiLabelButton(button, "")) custom_open = !custom_open;
+
+        Part_Color shown = picking ? To_Part_Color(picked) : color;
+        string finish = worn >= 0 && !picking ? SWATCHES[worn].name : TextFormat("#%02X%02X%02X", shown.r, shown.g, shown.b);
+        theme.writeSmall(finish.c_str(), button.x - 10 - theme.measureSmall(finish.c_str()), header_y, theme.muted);
+
+        if (open) {
+            Rectangle hue_and_all = {area.x, area.y + SWATCH_HEIGHT + GAP, area.width, height};
+            Rectangle picker = hue_and_all;
+            picker.width -= GuiGetStyle(COLORPICKER, HUEBAR_WIDTH) + GuiGetStyle(COLORPICKER, HUEBAR_PADDING);
+            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && Theme::hot(hue_and_all)) picking = true;
+            if (!picking) picked = To_Color(color);
+            GuiColorPicker(picker, NULL, &picked);
+        }
         if (picking && IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) {
             picking = false;
             bench.recolor((PartType)selected, To_Part_Color(picked));
@@ -479,7 +528,16 @@ struct ScreenStateMachine {
             if (fitted != NULL && fitted->part_id == parts[i]->part_id && Same_Record(*fitted, *parts[i])) on_gun = (int)i;
         }
         int clicked = on_gun;
-        listView(list, rows, saved_scroll, clicked, saved_search[0] != '\0' ? "No saved part matches" : "Nothing saved here yet");
+        string nothing = "No saved parts yet", advice = "Select a part, then click Save Part";
+        if (saved_search[0] != '\0') {
+            nothing = "No saved part matches";
+            advice = "Try a different search";
+        }
+        else if (selected >= 0) {
+            nothing = string("No saved ") + PART_TYPE_NAMES[selected] + "s yet";
+            advice = bench.tree.find((PartType)selected) != NULL ? "Click Save Part above to store one" : "Generate one, then click Save Part";
+        }
+        listView(list, rows, saved_scroll, clicked, nothing.c_str(), advice.c_str());
         if (clicked >= 0 && clicked != on_gun && bench.equip(parts[clicked]->part_id)) select(parts[clicked]->type);
     }
 
@@ -524,16 +582,17 @@ struct ScreenStateMachine {
             rows.push_back({"#" + to_string(parts[i]->part_id), PART_TYPE_NAMES[parts[i]->type], parts[i]->name, ""});
             if (parts[i]->part_id == part_selected) active = (int)i;
         }
-        listView(at.list, rows, part_scroll, active, part_search[0] != '\0' ? "No saved part matches" : "No parts saved yet");
+        listView(at.list, rows, part_scroll, active, part_search[0] != '\0' ? "No saved part matches" : "No parts saved yet",
+                 part_search[0] != '\0' ? "Try a different search" : "Use Save Part on the workbench to store one");
         part_selected = active >= 0 ? parts[active]->part_id : 0;
 
         if (theme.button(at.actions.right(theme.buttonWidth("Load into slot")), "Load into slot", LOOK_PRIMARY) && bench.equip(part_selected)) {
             select(parts[active]->type);       // back to the gun, with the loaded part selected
             current = SCREEN_WORKBENCH;
         }
-        float remove = theme.buttonWidth("Delete");
+        float remove = theme.buttonWidth("Delete", GLYPH_TRASH);
         at.actions.x = at.right - remove;
-        if (theme.button(at.actions.right(remove), "Delete", LOOK_DANGER)) bench.deletePart(part_selected);
+        if (theme.button(at.actions.right(remove), "Delete", LOOK_DANGER, GLYPH_TRASH)) bench.deletePart(part_selected);
     }
 
     void drawGunLibrary (Workbench& bench, Rectangle card) {
@@ -554,7 +613,8 @@ struct ScreenStateMachine {
             rows.push_back({"#" + to_string(guns[i]->gun_id), "", guns[i]->name, guns[i] == first ? "A" : ""});
             if (guns[i]->gun_id == gun_selected) active = (int)i;
         }
-        listView(at.list, rows, gun_scroll, active, gun_search[0] != '\0' ? "No saved gun matches" : "No guns saved yet");
+        listView(at.list, rows, gun_scroll, active, gun_search[0] != '\0' ? "No saved gun matches" : "No guns saved yet",
+                 gun_search[0] != '\0' ? "Try a different search" : "Use Save Gun on the workbench to store one");
         gun_selected = active >= 0 ? guns[active]->gun_id : 0;
 
         GunNode* gun = bench.guns.find(gun_selected);
@@ -569,9 +629,9 @@ struct ScreenStateMachine {
         if (theme.button(at.actions.right(theme.buttonWidth("Mark A")), "Mark A")) compare_first = gun_selected;
         if (theme.button(at.actions.right(theme.buttonWidth("Compare")), "Compare")) openCompare(bench, first, bench.guns.find(gun_selected));
 
-        float remove = theme.buttonWidth("Delete");         // last, it frees the node the others read
+        float remove = theme.buttonWidth("Delete", GLYPH_TRASH);         // last, it frees the node the others read
         at.actions.x = at.right - remove;
-        if (theme.button(at.actions.right(remove), "Delete", LOOK_DANGER)) bench.deleteGun(gun_selected);
+        if (theme.button(at.actions.right(remove), "Delete", LOOK_DANGER, GLYPH_TRASH)) bench.deleteGun(gun_selected);
     }
 
     ////// compare screen

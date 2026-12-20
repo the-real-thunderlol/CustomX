@@ -169,8 +169,15 @@ const Finish FINISHES[PART_TYPE_COUNT] = {
 enum Pill { PILL_LABELS, PILL_SIDE, PILL_QUARTER, PILL_TOP, PILL_ORBIT, PILL_COUNT };
 const char* PILL_NAMES[PILL_COUNT] = {"Labels", "Side", "3/4", "Top", "Orbit"};
 
-const char* HINTS[] = {"Drag: Orbit", "Scroll: Zoom", "Middle-drag: Pan", "Click: Select"};
-const float HINT_GAP = 16;      // between two hints, with a dot in the middle
+// the mouse controls: what the hand does, and what that does to the view
+struct Hint {
+    const char* action;
+    const char* result;
+};
+const Hint HINTS[] = {{"Drag:", "Orbit"}, {"Scroll:", "Zoom"}, {"Middle-drag:", "Pan"}, {"Click:", "Select"}};
+const float HINT_GAP   = 16;    // between two hints, with a dot in the middle
+const float HINT_SPACE = 4;     // between an action and its result
+const float HINT_INSET = 12;    // from the ends of the pill around them
 
 Color To_Color (Part_Color color) {
     return {color.r, color.g, color.b, color.a};
@@ -199,6 +206,7 @@ struct Viewport3D {
     float goal_yaw = 0, goal_pitch = 0, goal_distance = 0;  // where the mouse has asked it to be
     Vector3 goal_target = VIEW_CENTRE;
     float travel_left = 0;                              // seconds left of a reset or preset move, 0 = none
+    int preset = -1;                                    // the camera pill the view still stands on, -1 after a drag
     bool turntable = false;                             // turning by itself, until the user drags
     float explode = 0, explode_from = 0, explode_to = 0;    // 0 = assembled, 1 = fully apart
     float explode_clock = EXPLODE_TIME;                 // seconds since Explode was last switched
@@ -282,7 +290,10 @@ struct Viewport3D {
     }
 
     // side on, muzzle to the left
-    void reset () { travel(3.6f, 0.3f, 6); }
+    void reset () {
+        preset = -1;
+        travel(3.6f, 0.3f, 6);
+    }
 
     // the user takes over: a move that is still going stops where it is
     void takeOver () {
@@ -458,6 +469,10 @@ struct Viewport3D {
         return pill == PILL_LABELS || pill == PILL_ORBIT;   // the two that switch something on and off
     }
 
+    static bool isPreset (int pill) {
+        return pill >= PILL_SIDE && pill <= PILL_TOP;       // joined into one segmented bar
+    }
+
     int pillCount () const {
         return workbench ? PILL_COUNT : 1;
     }
@@ -465,7 +480,7 @@ struct Viewport3D {
     Rectangle pillArea (int pill, const Theme& theme) const {
         float x = bounds.x + 10, width = 0;
         for (int i = 0; i <= pill; i++) {
-            if (i > 0) x += width + 6;
+            if (i > 0) x += width + (isPreset(i - 1) && isPreset(i) ? 0 : 6);
             width = ceilf(theme.measureSmall(PILL_NAMES[i])) + (hasDot(i) ? 32 : 20);
         }
         return {x, bounds.y + 10, width, 22};
@@ -485,21 +500,34 @@ struct Viewport3D {
         if (pill == PILL_QUARTER) travel(PI - 0.75f, 0.42f, 5.6f);     // from the muzzle end
         if (pill == PILL_TOP)     travel(PI, PITCH_LIMIT, 5.6f);
         if (pill == PILL_ORBIT)   turntable = !turntable;
+        if (isPreset(pill)) preset = pill;
+        if (turntable)      preset = -1;        // it turns away from the preset right away
+    }
+
+    static float hintWidth (const Hint& hint, const Theme& theme) {
+        return ceilf(theme.measureSmall(hint.action)) + HINT_SPACE + ceilf(theme.measureSmall(hint.result));
     }
 
     Rectangle hintArea (const Theme& theme) const {
-        float width = -HINT_GAP, height = 16;
-        for (const char* hint : HINTS) width += ceilf(theme.measureSmall(hint)) + HINT_GAP;
-        return {bounds.x + 12, bounds.y + bounds.height - 8 - height, width, height};
+        float width = 2 * HINT_INSET - HINT_GAP, height = 24;
+        for (const Hint& hint : HINTS) width += hintWidth(hint, theme) + HINT_GAP;
+        return {bounds.x + 10, bounds.y + bounds.height - 10 - height, width, height};
     }
 
-    // inside the viewport, off the pills and off the hint
+    // the part count in the top right corner, as wide as its longest text so it never moves
+    Rectangle countArea (const Theme& theme) const {
+        float width = ceilf(theme.measureSmall(TextFormat("%d/%d parts", PART_TYPE_COUNT, PART_TYPE_COUNT))) + 20;
+        return {bounds.x + bounds.width - 10 - width, bounds.y + 10, width, 22};
+    }
+
+    // inside the viewport, off the pills, the part count and the hint
     void keepInside (Rectangle& rect, const Theme& theme) const {
         rect.x = Clamp(rect.x, bounds.x + CALLOUT_EDGE, bounds.x + bounds.width - CALLOUT_EDGE - rect.width);
         rect.y = Clamp(rect.y, bounds.y + CALLOUT_EDGE, bounds.y + bounds.height - CALLOUT_EDGE - rect.height);
         Rectangle corner = pillArea(PILL_LABELS, theme), last = pillArea(pillCount() - 1, theme), hint = hintArea(theme);
         corner.width = last.x + last.width - corner.x;
         if (CheckCollisionRecs(rect, corner)) rect.y = corner.y + corner.height + 4;
+        if (workbench && CheckCollisionRecs(rect, countArea(theme))) rect.y = corner.y + corner.height + 4;
         if (workbench && CheckCollisionRecs(rect, hint)) rect.y = hint.y - rect.height - 4;
     }
 
@@ -597,6 +625,7 @@ struct Viewport3D {
         if (panning && dragged) {
             takeOver();
             turntable = false;
+            preset = -1;
             pan(moved.x, moved.y);
         }
         if (inside && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
@@ -612,6 +641,7 @@ struct Viewport3D {
             if (dragged) {
                 takeOver();
                 turntable = false;
+                if (Vector2Distance(mouse, pressed_at) > CLICK_SLOP) preset = -1;       // a shaky click is not a drag
                 orbit(moved.x, moved.y);
             }
         }
@@ -778,8 +808,13 @@ struct Viewport3D {
 
         BeginScissorMode((int)bounds.x, (int)bounds.y, (int)bounds.width, (int)bounds.height);
         if (labels) drawCallouts(placed, selected, theme);
-        for (int i = 0; i < pillCount(); i++) drawPill(i, theme);
-        if (workbench) drawHint(theme);
+        drawPill(PILL_LABELS, theme);
+        if (workbench) {
+            drawPresets(theme);
+            drawPill(PILL_ORBIT, theme);
+            drawCount((int)placed.size(), theme);
+            drawHint(theme);
+        }
         EndScissorMode();
     }
 
@@ -806,26 +841,51 @@ struct Viewport3D {
         }
     }
 
+    // a switch with a dot that lights up while it is on
     void drawPill (int index, const Theme& theme) const {
         Rectangle pill = pillArea(index, theme);
-        bool over = Theme::hot(pill), dot = hasDot(index), on = index == PILL_LABELS ? labels : turntable;
-        DrawRectangleRounded(pill, 1.0f, 8, Fade(over ? theme.control : theme.panel, 0.85f));
-        DrawRectangleRoundedLinesEx(pill, 1.0f, 8, 1.0f, over ? theme.muted : theme.border);
+        bool on = index == PILL_LABELS ? labels : turntable;
+        DrawRectangleRounded(pill, 1.0f, 8, Fade(Theme::hot(pill) ? theme.focused : theme.panel, 0.88f));
         Vector2 centre = {pill.x + 13, pill.y + pill.height / 2};
-        if (dot && on) DrawCircleV(centre, 3.5f, theme.accent);
-        else if (dot)  DrawRing(centre, 2.5f, 3.5f, 0, 360, 16, theme.muted);
-        theme.writeSmall(PILL_NAMES[index], pill.x + (dot ? 22 : 10), theme.middle(pill, true), dot && !on ? theme.muted : theme.text);
+        if (on) DrawCircleV(centre, 3.5f, theme.accent);
+        else    DrawRing(centre, 2.5f, 3.5f, 0, 360, 16, theme.muted);
+        theme.writeSmall(PILL_NAMES[index], pill.x + 22, theme.middle(pill, true), on ? theme.text : theme.muted);
     }
 
-    // the mouse controls in one quiet line. the dots are drawn, the font is loaded with ASCII only
+    // the camera presets as one bar, the one the view stands on lit up
+    void drawPresets (const Theme& theme) const {
+        Rectangle bar = pillArea(PILL_SIDE, theme), last = pillArea(PILL_TOP, theme);
+        bar.width = last.x + last.width - bar.x;
+        DrawRectangleRounded(bar, 1.0f, 8, Fade(theme.panel, 0.88f));
+        for (int i = PILL_SIDE; i <= PILL_TOP; i++) {
+            Rectangle segment = pillArea(i, theme);
+            bool on = i == preset, over = Theme::hot(segment);
+            Rectangle inner = {segment.x + 2, segment.y + 2, segment.width - 4, segment.height - 4};
+            if (on)        DrawRectangleRounded(inner, 1.0f, 8, Fade(theme.accent, 0.22f));
+            else if (over) DrawRectangleRounded(inner, 1.0f, 8, theme.focused);
+            if (i > PILL_SIDE && !on && i - 1 != preset) theme.divider(segment.x, segment.y + 6, segment.height - 12);
+            theme.writeSmall(PILL_NAMES[i], segment.x + 10, theme.middle(segment, true), on ? theme.accent_hover : over ? theme.text : theme.muted);
+        }
+    }
+
+    void drawCount (int mounted, const Theme& theme) const {
+        Rectangle area = countArea(theme);
+        const char* words = TextFormat("%d/%d parts", mounted, PART_TYPE_COUNT);
+        DrawRectangleRounded(area, 1.0f, 8, Fade(theme.background, 0.65f));
+        theme.writeSmall(words, area.x + (area.width - theme.measureSmall(words)) / 2, theme.middle(area, true), theme.muted);
+    }
+
+    // the mouse controls on one faint pill, the actions brighter than the rest. the dots are drawn, the font is loaded with ASCII only
     void drawHint (const Theme& theme) const {
         Rectangle area = hintArea(theme);
-        Color quiet = Fade(theme.muted, 0.75f);
-        float x = area.x;
-        for (const char* hint : HINTS) {
-            if (x > area.x) DrawCircleV({x - HINT_GAP / 2, area.y + area.height / 2}, 1.5f, quiet);
-            theme.writeSmall(hint, x, theme.middle(area, true), quiet);
-            x += ceilf(theme.measureSmall(hint)) + HINT_GAP;
+        Color quiet = Fade(theme.muted, 0.8f), bright = ColorLerp(theme.muted, theme.text, 0.65f);
+        DrawRectangleRounded(area, 1.0f, 8, Fade(theme.background, 0.55f));
+        float x = area.x + HINT_INSET, y = theme.middle(area, true);
+        for (const Hint& hint : HINTS) {
+            if (x > area.x + HINT_INSET) DrawCircleV({x - HINT_GAP / 2, area.y + area.height / 2}, 1.5f, quiet);
+            theme.writeSmall(hint.action, x, y, bright);
+            theme.writeSmall(hint.result, x + ceilf(theme.measureSmall(hint.action)) + HINT_SPACE, y, quiet);
+            x += hintWidth(hint, theme) + HINT_GAP;
         }
     }
 };
