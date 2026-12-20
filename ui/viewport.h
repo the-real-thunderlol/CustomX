@@ -1,6 +1,7 @@
 #pragma once
 #include "raylib.h"
 #include "raymath.h"
+#include "rlgl.h"
 #include "theme.h"
 #include "../core/fit.h"
 #include "../core/geometry.h"
@@ -14,7 +15,12 @@ const float PITCH_LIMIT   = 1.5f;   // short of straight up or down, so the view
 const float ZOOM_NEAR     = 1.5f;
 const float ZOOM_FAR      = 20.0f;
 const float CAMERA_EASE   = 12;     // how fast the camera catches up with the mouse, per second
-const float EXPLODE_EASE  = 7;      // how fast the parts fly apart and back
+const float TRAVEL_EASE   = 7;      // the same while a reset or a preset is moving it, a calmer move
+const float TRAVEL_TIME   = 1;      // seconds until such a move has settled
+const float TURN_SPEED    = 0.35f;  // turntable, radians per second
+const float EXPLODE_TIME  = 0.25f;  // seconds the parts take to fly apart or back
+const float HOVER_EASE    = 14;     // how fast a part lights up under the mouse
+const float LONGEST_FRAME = 0.05f;  // a stalled frame counts as this long, so nothing jumps
 const float CLICK_SLOP    = 4;      // pixels the mouse may travel and still count as a click
 const float CALLOUT_ROW   = 22;
 const float CALLOUT_EDGE  = 8;      // labels stay this far inside the viewport
@@ -24,11 +30,14 @@ const int   SUPERSAMPLE   = 2;      // the viewport is rendered at twice its siz
 const float GRID_DROP     = -1.3f;  // the floor grid, below the longest magazine even when exploded
 const int   GRID_LINES    = 14;
 const float GRID_STEP     = 0.5f;
+const float SHADOW_LIFT   = 0.005f; // the shadow floats this far over the grid
 const Vector3 VIEW_CENTRE = {1.6f, 0.1f, 0};   // the middle of a full rifle
 
 // studio lighting in the fragment shader, all in world space:
 // a warm key from above the camera's left shoulder, a cool rim from behind, a faint bounce from below,
-// Blinn-Phong highlights off both lights, a Fresnel edge, and less ambient on faces turned to the floor
+// Blinn-Phong highlights off both lights, a Fresnel edge, and less ambient on faces turned to the floor.
+// the finish of a part sets how tight and strong the highlights are. its grain is read from the part's own
+// coordinates, so it stays on the part when the part moves: brushed along the bore on metal, stipple on polymer
 const char* LIT_VERTEX =
     "#version 330\n"
     "in vec3 vertexPosition;\n"
@@ -38,10 +47,12 @@ const char* LIT_VERTEX =
     "uniform mat4 matModel;\n"
     "uniform mat4 matNormal;\n"
     "out vec3 fragPosition;\n"
+    "out vec3 fragLocal;\n"
     "out vec3 fragNormal;\n"
     "out vec4 fragColor;\n"
     "void main() {\n"
     "    fragPosition = vec3(matModel * vec4(vertexPosition, 1.0));\n"
+    "    fragLocal = vertexPosition;\n"
     "    fragNormal = normalize(vec3(matNormal * vec4(vertexNormal, 0.0)));\n"
     "    fragColor = vertexColor;\n"
     "    gl_Position = mvp * vec4(vertexPosition, 1.0);\n"
@@ -50,32 +61,93 @@ const char* LIT_VERTEX =
 const char* LIT_FRAGMENT =
     "#version 330\n"
     "in vec3 fragPosition;\n"
+    "in vec3 fragLocal;\n"
     "in vec3 fragNormal;\n"
     "in vec4 fragColor;\n"
     "uniform vec4 colDiffuse;\n"
     "uniform vec3 viewPos;\n"
     "uniform vec3 keyDir;\n"
     "uniform vec3 rimDir;\n"
+    "uniform float uRoughness;\n"
+    "uniform float uMetallic;\n"
+    "uniform float uGrain;\n"
+    "uniform float uHover;\n"
     "out vec4 finalColor;\n"
+    "float hash(vec3 p) {\n"
+    "    p = fract(p * vec3(0.1031, 0.1030, 0.0973));\n"
+    "    p += dot(p, p.yzx + 33.33);\n"
+    "    return fract((p.x + p.y) * p.z);\n"
+    "}\n"
+    "float noise(vec3 p) {\n"
+    "    vec3 i = floor(p), f = fract(p);\n"
+    "    f = f * f * (3.0 - 2.0 * f);\n"
+    "    vec4 low  = vec4(hash(i), hash(i + vec3(1,0,0)), hash(i + vec3(0,1,0)), hash(i + vec3(1,1,0)));\n"
+    "    vec4 high = vec4(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)));\n"
+    "    vec4 z = mix(low, high, f.z);\n"
+    "    vec2 y = mix(z.xy, z.zw, f.y);\n"
+    "    return mix(y.x, y.y, f.x);\n"
+    "}\n"
     "void main() {\n"
     "    vec3 n = normalize(fragNormal);\n"
     "    vec3 v = normalize(viewPos - fragPosition);\n"
-    "    vec3 base = fragColor.rgb * colDiffuse.rgb;\n"
+    "    vec3 grainAt = fragLocal * (uMetallic > 0.5 ? vec3(5.0, 110.0, 110.0) : vec3(140.0));\n"
+    "    vec3 spread = fwidth(grainAt);\n"
+    "    float visible = 1.0 - smoothstep(0.6, 1.6, max(spread.x, max(spread.y, spread.z)));\n"     // too small to see, fade it instead of letting it shimmer
+    "    float grain = (noise(grainAt + 200.0) * 2.0 - 1.0) * uGrain * visible;\n"
+    "    vec3 base = fragColor.rgb * colDiffuse.rgb * (1.0 + grain);\n"
     "    float up = 0.5 + 0.5 * n.y;\n"
     "    vec3 ambient = mix(vec3(0.13, 0.13, 0.14), vec3(0.36, 0.38, 0.42), up * up);\n"
     "    float key = max(dot(n, keyDir), 0.0);\n"
     "    float rim = max(dot(n, rimDir), 0.0);\n"
     "    float bounce = max(-n.y, 0.0);\n"
     "    vec3 diffuse = ambient + key * vec3(1.30, 1.16, 1.00) + rim * vec3(0.32, 0.42, 0.60) + bounce * vec3(0.12, 0.10, 0.09);\n"
-    "    float keySpec = key > 0.0 ? pow(max(dot(n, normalize(keyDir + v)), 0.0), 56.0) : 0.0;\n"
-    "    float rimSpec = rim > 0.0 ? pow(max(dot(n, normalize(rimDir + v)), 0.0), 20.0) : 0.0;\n"
+    "    diffuse *= 1.0 - 0.45 * uMetallic * uMetallic;\n"                                         // metal gives its light back as highlights
+    "    float smoothness = 1.0 - uRoughness;\n"
+    "    float tight = exp2(2.0 + 7.0 * smoothness);\n"
+    "    float strength = mix(0.10, 1.15, smoothness * smoothness) * (1.0 + 2.0 * grain);\n"
+    "    vec3 tint = mix(vec3(1.0), 0.5 + base, uMetallic * 0.6);\n"
+    "    float keySpec = key > 0.0 ? pow(max(dot(n, normalize(keyDir + v)), 0.0), tight) : 0.0;\n"
+    "    float rimSpec = rim > 0.0 ? pow(max(dot(n, normalize(rimDir + v)), 0.0), max(tight * 0.4, 4.0)) : 0.0;\n"
     "    float fresnel = pow(1.0 - max(dot(n, v), 0.0), 3.0);\n"
+    "    float sky = smoothstep(-0.1, 0.9, reflect(-v, n).y);\n"                                   // a soft overhead panel, mirrored by smooth finishes
     "    vec3 color = base * diffuse\n"
-    "               + keySpec * vec3(0.60, 0.56, 0.50)\n"
-    "               + rimSpec * vec3(0.16, 0.22, 0.30)\n"
-    "               + fresnel * vec3(0.10, 0.13, 0.18);\n"
+    "               + keySpec * strength * tint * vec3(1.00, 0.93, 0.83)\n"
+    "               + rimSpec * strength * tint * vec3(0.30, 0.41, 0.56)\n"
+    "               + sky * smoothness * smoothness * uMetallic * tint * vec3(0.10, 0.11, 0.13)\n"
+    "               + fresnel * (0.5 + smoothness) * vec3(0.10, 0.13, 0.18);\n"
+    "    color += uHover * (color * 0.22 + vec3(0.035));\n"
     "    finalColor = vec4(color, fragColor.a);\n"
     "}\n";
+
+// what a part is made of, as the shader sees it
+struct Finish {
+    float roughness;
+    float metallic;     // over 0.5 the grain is brushed, under it stippled
+    float grain;        // how far the grain moves the brightness, 0.05 = 5%
+};
+const Finish SATIN_METAL = {0.48f, 0.60f, 0.055f};
+const Finish OILED_STEEL = {0.26f, 0.95f, 0.030f};
+const Finish GLOSS       = {0.12f, 0.55f, 0.000f};
+const Finish POLYMER     = {0.78f, 0.00f, 0.060f};
+const Finish FINISHES[PART_TYPE_COUNT] = {
+    SATIN_METAL,    // receiver
+    OILED_STEEL,    // barrel
+    POLYMER,        // magazine
+    OILED_STEEL,    // trigger
+    POLYMER,        // grip
+    POLYMER,        // stock
+    OILED_STEEL,    // muzzle
+    GLOSS,          // optic
+    SATIN_METAL,    // handguard
+    POLYMER,        // foregrip
+};
+
+// the switches in the top left corner. Labels is on every viewport, the rest on the workbench only
+enum Pill { PILL_LABELS, PILL_SIDE, PILL_QUARTER, PILL_TOP, PILL_ORBIT, PILL_COUNT };
+const char* PILL_NAMES[PILL_COUNT] = {"Labels", "Side", "3/4", "Top", "Orbit"};
+
+const char* HINTS[] = {"Drag: Orbit", "Scroll: Zoom", "Middle-drag: Pan", "Click: Select"};
+const float HINT_GAP = 16;      // between two hints, with a dot in the middle
 
 Color To_Color (Part_Color color) {
     return {color.r, color.g, color.b, color.a};
@@ -103,14 +175,22 @@ struct Viewport3D {
     float yaw = 0, pitch = 0, distance = 0;             // where the camera is
     float goal_yaw = 0, goal_pitch = 0, goal_distance = 0;  // where the mouse has asked it to be
     Vector3 goal_target = VIEW_CENTRE;
-    float gap = 0;                                      // how far the parts are apart right now, 0 = assembled
+    float travel_left = 0;                              // seconds left of a reset or preset move, 0 = none
+    bool turntable = false;                             // turning by itself, until the user drags
+    float explode = 0, explode_from = 0, explode_to = 0;    // 0 = assembled, 1 = fully apart
+    float explode_clock = EXPLODE_TIME;                 // seconds since Explode was last switched
+    float gap = 0;                                      // how far the parts are apart right now, from explode
     Mesh meshes[PART_TYPE_COUNT] = {};
     bool uploaded[PART_TYPE_COUNT] = {};
     int built_revision = -1;                            // the gun revision the meshes were built from
     Vector2 pressed_at = {0, 0};
     bool orbiting = false;
     bool labels = true;                                 // the callouts, switched by the pill in the corner
-    int view_loc = -1, key_loc = -1, rim_loc = -1;       // lighting uniforms, set every frame from the camera
+    bool workbench = false;                             // the main viewport: presets, hover and the control hint
+    int hovered = -1;                                   // slot under the mouse, -1 for none
+    float glow[PART_TYPE_COUNT] = {};                   // how lit up every part is, follows hovered
+    int view_loc = -1, key_loc = -1, rim_loc = -1;      // lighting uniforms, set every frame from the camera
+    int roughness_loc = -1, metallic_loc = -1, grain_loc = -1, hover_loc = -1;     // finish uniforms, set for every part
 
     // a label pill, the point on the part it belongs to, and which way it was pushed off the part
     struct Callout {
@@ -120,12 +200,17 @@ struct Viewport3D {
         bool shown;     // false while the part is out of view
     };
 
-    void open () {
+    void open (bool main_view = false) {
+        workbench = main_view;
         material = LoadMaterialDefault();
         material.shader = LoadShaderFromMemory(LIT_VERTEX, LIT_FRAGMENT);
         view_loc = GetShaderLocation(material.shader, "viewPos");
         key_loc  = GetShaderLocation(material.shader, "keyDir");
         rim_loc  = GetShaderLocation(material.shader, "rimDir");
+        roughness_loc = GetShaderLocation(material.shader, "uRoughness");
+        metallic_loc  = GetShaderLocation(material.shader, "uMetallic");
+        grain_loc     = GetShaderLocation(material.shader, "uGrain");
+        hover_loc     = GetShaderLocation(material.shader, "uHover");
         camera.up = {0, 1, 0};
         camera.fovy = 45;
         camera.projection = CAMERA_PERSPECTIVE;
@@ -162,13 +247,28 @@ struct Viewport3D {
         camera.position.z = camera.target.z + distance * cosf(pitch) * cosf(yaw);
     }
 
-    // side on, muzzle to the left
-    void reset () {
+    // glide to a view of the whole gun, the short way round
+    void travel (float to_yaw, float to_pitch, float to_distance) {
         goal_target = VIEW_CENTRE;
-        goal_yaw = 3.6f;
-        goal_pitch = 0.3f;
-        goal_distance = 6;
-        yaw = goal_yaw + remainderf(yaw - goal_yaw, 2 * PI);    // glide back the short way round
+        goal_yaw = to_yaw;
+        goal_pitch = to_pitch;
+        goal_distance = to_distance;
+        yaw = goal_yaw + remainderf(yaw - goal_yaw, 2 * PI);
+        travel_left = TRAVEL_TIME;
+        turntable = false;
+    }
+
+    // side on, muzzle to the left
+    void reset () { travel(3.6f, 0.3f, 6); }
+
+    // the user takes over: a move that is still going stops where it is
+    void takeOver () {
+        if (travel_left <= 0) return;
+        travel_left = 0;
+        goal_yaw = yaw;
+        goal_pitch = pitch;
+        goal_distance = distance;
+        goal_target = camera.target;
     }
 
     void orbit (float dx, float dy) {
@@ -188,19 +288,34 @@ struct Viewport3D {
         goal_target = Vector3Add(goal_target, Vector3Add(Vector3Scale(right, -dx * step), Vector3Scale(up, dy * step)));
     }
 
-    // one frame of gliding, frame rate independent
-    void glide (bool exploded) {
-        float seconds = GetFrameTime();
-        float camera_blend = 1 - expf(-CAMERA_EASE * seconds);
+    // one frame of motion, frame rate independent
+    void animate (bool exploded) {
+        float seconds = fminf(GetFrameTime(), LONGEST_FRAME);
+        if (turntable) goal_yaw += TURN_SPEED * seconds;
+        float camera_blend = 1 - expf(-(travel_left > 0 ? TRAVEL_EASE : CAMERA_EASE) * seconds);
+        travel_left = fmaxf(0, travel_left - seconds);
         yaw      += (goal_yaw - yaw) * camera_blend;
         pitch    += (goal_pitch - pitch) * camera_blend;
         distance += (goal_distance - distance) * camera_blend;
         camera.target = Vector3Lerp(camera.target, goal_target, camera_blend);
         aim();
 
-        float goal_gap = exploded ? EXPLODE_GAP : 0;
-        gap += (goal_gap - gap) * (1 - expf(-EXPLODE_EASE * seconds));
-        if (fabsf(goal_gap - gap) < 0.02f) gap = goal_gap;      // settle exactly on the layout
+        ////// explode, cubic ease out from wherever the parts are. ends exactly on 0 or 1
+        float wanted = exploded ? 1.0f : 0.0f;
+        if (wanted != explode_to) {
+            explode_from = explode;
+            explode_to = wanted;
+            explode_clock = 0;
+        }
+        explode_clock = fminf(explode_clock + seconds, EXPLODE_TIME);
+        float left = 1 - explode_clock / EXPLODE_TIME;
+        explode = explode_to + (explode_from - explode_to) * left * left * left;
+        gap = EXPLODE_GAP * explode;
+    }
+
+    void animateGlow () {
+        float blend = 1 - expf(-HOVER_EASE * fminf(GetFrameTime(), LONGEST_FRAME));
+        for (int i = 0; i < PART_TYPE_COUNT; i++) glow[i] += ((i == hovered ? 1.0f : 0.0f) - glow[i]) * blend;
     }
 
     ////// the mesh uploader, core geometry to raylib meshes
@@ -316,16 +431,53 @@ struct Viewport3D {
         if (reach > -TRIGGER_DROP) trigger.rect.y = fmaxf(trigger.rect.y, other.rect.y + other.rect.height + TRIGGER_DROP);
     }
 
-    Rectangle labelToggle (const Theme& theme) const {
-        return {bounds.x + 10, bounds.y + 10, ceilf(theme.measureSmall("Labels")) + 32, 22};
+    static bool hasDot (int pill) {
+        return pill == PILL_LABELS || pill == PILL_ORBIT;   // the two that switch something on and off
     }
 
-    // inside the viewport and off the labels switch
+    int pillCount () const {
+        return workbench ? PILL_COUNT : 1;
+    }
+
+    Rectangle pillArea (int pill, const Theme& theme) const {
+        float x = bounds.x + 10, width = 0;
+        for (int i = 0; i <= pill; i++) {
+            if (i > 0) x += width + 6;
+            width = ceilf(theme.measureSmall(PILL_NAMES[i])) + (hasDot(i) ? 32 : 20);
+        }
+        return {x, bounds.y + 10, width, 22};
+    }
+
+    // the pill under the mouse, -1 for none
+    int pillAt (Vector2 mouse, const Theme& theme) const {
+        for (int i = 0; i < pillCount(); i++) {
+            if (CheckCollisionPointRec(mouse, pillArea(i, theme))) return i;
+        }
+        return -1;
+    }
+
+    void press (int pill) {
+        if (pill == PILL_LABELS)  labels = !labels;
+        if (pill == PILL_SIDE)    travel(PI, 0, 5.6f);
+        if (pill == PILL_QUARTER) travel(PI - 0.75f, 0.42f, 5.6f);     // from the muzzle end
+        if (pill == PILL_TOP)     travel(PI, PITCH_LIMIT, 5.6f);
+        if (pill == PILL_ORBIT)   turntable = !turntable;
+    }
+
+    Rectangle hintArea (const Theme& theme) const {
+        float width = -HINT_GAP, height = 16;
+        for (const char* hint : HINTS) width += ceilf(theme.measureSmall(hint)) + HINT_GAP;
+        return {bounds.x + 12, bounds.y + bounds.height - 8 - height, width, height};
+    }
+
+    // inside the viewport, off the pills and off the hint
     void keepInside (Rectangle& rect, const Theme& theme) const {
         rect.x = Clamp(rect.x, bounds.x + CALLOUT_EDGE, bounds.x + bounds.width - CALLOUT_EDGE - rect.width);
         rect.y = Clamp(rect.y, bounds.y + CALLOUT_EDGE, bounds.y + bounds.height - CALLOUT_EDGE - rect.height);
-        Rectangle corner = labelToggle(theme);
+        Rectangle corner = pillArea(PILL_LABELS, theme), last = pillArea(pillCount() - 1, theme), hint = hintArea(theme);
+        corner.width = last.x + last.width - corner.x;
         if (CheckCollisionRecs(rect, corner)) rect.y = corner.y + corner.height + 4;
+        if (workbench && CheckCollisionRecs(rect, hint)) rect.y = hint.y - rect.height - 4;
     }
 
     // every label, then a few passes pushing overlapping ones apart, away from their parts
@@ -404,28 +556,53 @@ struct Viewport3D {
         return nearest;
     }
 
-    // mouse over the viewport: left drag orbits, middle drag pans, wheel zooms. returns the slot that was clicked, -1 for none
-    int update (WeaponTree& tree, bool exploded, const Theme& theme) {
+    // mouse over the viewport: left drag orbits, middle drag pans, wheel zooms. returns the slot that was clicked, -1 for none.
+    // while something else owns the mouse (live is false) the motion goes on and the input is ignored
+    int update (WeaponTree& tree, bool exploded, const Theme& theme, bool live = true) {
         Vector2 mouse = GetMousePosition();
         Vector2 moved = GetMouseDelta();
-        bool inside = CheckCollisionPointRec(mouse, bounds);
+        bool inside = live && CheckCollisionPointRec(mouse, bounds);
+        bool dragged = moved.x != 0 || moved.y != 0;
+        int pill = inside ? pillAt(mouse, theme) : -1;
+        bool panning = inside && IsMouseButtonDown(MOUSE_BUTTON_MIDDLE);
 
-        if (inside) zoom(GetMouseWheelMove());
-        if (inside && IsMouseButtonDown(MOUSE_BUTTON_MIDDLE)) pan(moved.x, moved.y);
-        bool on_toggle = CheckCollisionPointRec(mouse, labelToggle(theme));
-        if (on_toggle && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) labels = !labels;
-        else if (inside && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
-            orbiting = true;
-            pressed_at = mouse;
+        float wheel = inside ? GetMouseWheelMove() : 0;
+        if (wheel != 0) {
+            takeOver();
+            zoom(wheel);
+        }
+        if (panning && dragged) {
+            takeOver();
+            turntable = false;
+            pan(moved.x, moved.y);
+        }
+        if (inside && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+            if (pill >= 0) press(pill);
+            else {
+                orbiting = true;
+                pressed_at = mouse;
+            }
         }
 
-        int clicked = -1;
-        if (orbiting && IsMouseButtonDown(MOUSE_BUTTON_LEFT)) orbit(moved.x, moved.y);
+        bool released = false;
+        if (orbiting && IsMouseButtonDown(MOUSE_BUTTON_LEFT)) {
+            if (dragged) {
+                takeOver();
+                turntable = false;
+                orbit(moved.x, moved.y);
+            }
+        }
         else if (orbiting) {
             orbiting = false;
-            if (Vector2Distance(mouse, pressed_at) <= CLICK_SLOP) clicked = pick(tree, mouse, theme);
+            released = Vector2Distance(mouse, pressed_at) <= CLICK_SLOP;
         }
-        glide(exploded);
+
+        ////// move first, then pick, so the mouse hits what this frame draws
+        animate(exploded);
+        int clicked = live && released ? pick(tree, mouse, theme) : -1;
+        bool hovering = workbench && inside && pill < 0 && !orbiting && !panning && IsCursorOnScreen();
+        hovered = hovering ? pick(tree, mouse, theme) : -1;
+        animateGlow();
         return clicked;
     }
 
@@ -449,6 +626,42 @@ struct Viewport3D {
             line({VIEW_CENTRE.x + along, GRID_DROP, -reach}, {VIEW_CENTRE.x + along, GRID_DROP, reach}, strength);
             line({VIEW_CENTRE.x - reach, GRID_DROP, along}, {VIEW_CENTRE.x + reach, GRID_DROP, along}, strength);
         }
+    }
+
+    // a soft dark ellipse on the floor under the gun, wider and fainter as the parts fly apart.
+    // it never writes depth, so it cannot fight the grid or hide a part
+    void drawShadow (const vector<Placed_Part>& placed) const {
+        if (placed.empty()) return;
+        BoundingBox all = sceneBox(placed[0]);
+        for (const Placed_Part& part : placed) {
+            BoundingBox box = sceneBox(part);
+            all.min = Vector3Min(all.min, box.min);
+            all.max = Vector3Max(all.max, box.max);
+        }
+        Vector3 middle = Vector3Lerp(all.min, all.max, 0.5f);
+        float radius_x = (all.max.x - all.min.x) * 0.5f * (1.12f + 0.10f * explode);
+        float radius_z = (all.max.z - all.min.z) * 0.5f + 0.42f + 0.20f * explode;
+        float darkness = 0.62f - 0.20f * explode;
+        const int rings = 14, slices = 48;
+
+        auto corner = [&](int ring, int slice) {
+            float r = (float)ring / rings, angle = slice * 2 * PI / slices;
+            float fade = (1 - r * r) * (1 - r * r);
+            rlColor4f(0, 0, 0, darkness * fade);
+            rlVertex3f(middle.x + radius_x * r * cosf(angle), GRID_DROP + SHADOW_LIFT, middle.z - radius_z * r * sinf(angle));
+        };
+        rlDrawRenderBatchActive();      // the grid goes down before the depth mask changes
+        rlDisableDepthMask();
+        rlBegin(RL_TRIANGLES);
+        for (int ring = 0; ring < rings; ring++) {
+            for (int slice = 0; slice < slices; slice++) {
+                corner(ring, slice);     corner(ring + 1, slice); corner(ring + 1, slice + 1);
+                corner(ring, slice);     corner(ring + 1, slice + 1); corner(ring, slice + 1);
+            }
+        }
+        rlEnd();
+        rlDrawRenderBatchActive();
+        rlEnableDepthMask();
     }
 
     // dark studio sweep with a soft slate glow behind the gun
@@ -486,6 +699,15 @@ struct Viewport3D {
         SetShaderValue(material.shader, rim_loc, &rim, SHADER_UNIFORM_VEC3);
     }
 
+    // what the next mesh is made of, and how lit up it is
+    void applyFinish (PartType type) {
+        const Finish& finish = FINISHES[type];
+        SetShaderValue(material.shader, roughness_loc, &finish.roughness, SHADER_UNIFORM_FLOAT);
+        SetShaderValue(material.shader, metallic_loc, &finish.metallic, SHADER_UNIFORM_FLOAT);
+        SetShaderValue(material.shader, grain_loc, &finish.grain, SHADER_UNIFORM_FLOAT);
+        SetShaderValue(material.shader, hover_loc, &glow[type], SHADER_UNIFORM_FLOAT);
+    }
+
     void draw (WeaponTree& tree, int selected, int revision, const Theme& theme) {
         if (revision != built_revision) {
             rebuild(tree);
@@ -499,8 +721,10 @@ struct Viewport3D {
         drawBackdrop(theme);
         BeginMode3D(camera);
         drawFloor(theme);
+        drawShadow(placed);
         for (const Placed_Part& part : placed) {
             Vector3 at = To_Scene(part.at);
+            applyFinish(part.part->type);
             DrawMesh(meshes[part.part->type], material, MatrixTranslate(at.x, at.y, at.z));
         }
         for (const Placed_Part& part : placed) {
@@ -512,7 +736,8 @@ struct Viewport3D {
 
         BeginScissorMode((int)bounds.x, (int)bounds.y, (int)bounds.width, (int)bounds.height);
         if (labels) drawCallouts(placed, selected, theme);
-        drawLabelToggle(theme);
+        for (int i = 0; i < pillCount(); i++) drawPill(i, theme);
+        if (workbench) drawHint(theme);
         EndScissorMode();
     }
 
@@ -531,21 +756,34 @@ struct Viewport3D {
         for (size_t i = 0; i < placed.size(); i++) {
             const Callout& c = callouts[i];
             if (!c.shown) continue;
-            bool chosen = placed[i].part->type == selected;
+            bool chosen = placed[i].part->type == selected, over = placed[i].part->type == hovered;
+            Color edge = chosen ? theme.accent : over ? Fade(theme.text, 0.65f) : Fade(theme.border, 0.9f);
             DrawRectangleRounded(c.rect, 1.0f, 8, Fade(theme.panel, 0.90f));
-            DrawRectangleRoundedLinesEx(c.rect, 1.0f, 8, 1.0f, chosen ? theme.accent : Fade(theme.border, 0.9f));
+            DrawRectangleRoundedLinesEx(c.rect, 1.0f, 8, 1.0f, edge);
             theme.writeSmall(PART_TYPE_NAMES[placed[i].part->type], c.rect.x + 7, theme.middle(c.rect, true), chosen ? theme.accent : theme.text);
         }
     }
 
-    void drawLabelToggle (const Theme& theme) const {
-        Rectangle pill = labelToggle(theme);
-        bool over = Theme::hot(pill);
+    void drawPill (int index, const Theme& theme) const {
+        Rectangle pill = pillArea(index, theme);
+        bool over = Theme::hot(pill), dot = hasDot(index), on = index == PILL_LABELS ? labels : turntable;
         DrawRectangleRounded(pill, 1.0f, 8, Fade(over ? theme.control : theme.panel, 0.85f));
         DrawRectangleRoundedLinesEx(pill, 1.0f, 8, 1.0f, over ? theme.muted : theme.border);
-        Vector2 dot = {pill.x + 13, pill.y + pill.height / 2};
-        if (labels) DrawCircleV(dot, 3.5f, theme.accent);
-        else        DrawRing(dot, 2.5f, 3.5f, 0, 360, 16, theme.muted);
-        theme.writeSmall("Labels", pill.x + 22, theme.middle(pill, true), labels ? theme.text : theme.muted);
+        Vector2 centre = {pill.x + 13, pill.y + pill.height / 2};
+        if (dot && on) DrawCircleV(centre, 3.5f, theme.accent);
+        else if (dot)  DrawRing(centre, 2.5f, 3.5f, 0, 360, 16, theme.muted);
+        theme.writeSmall(PILL_NAMES[index], pill.x + (dot ? 22 : 10), theme.middle(pill, true), dot && !on ? theme.muted : theme.text);
+    }
+
+    // the mouse controls in one quiet line. the dots are drawn, the font is loaded with ASCII only
+    void drawHint (const Theme& theme) const {
+        Rectangle area = hintArea(theme);
+        Color quiet = Fade(theme.muted, 0.75f);
+        float x = area.x;
+        for (const char* hint : HINTS) {
+            if (x > area.x) DrawCircleV({x - HINT_GAP / 2, area.y + area.height / 2}, 1.5f, quiet);
+            theme.writeSmall(hint, x, theme.middle(area, true), quiet);
+            x += ceilf(theme.measureSmall(hint)) + HINT_GAP;
+        }
     }
 };

@@ -17,7 +17,7 @@ int gui () {
     // make the window
     // resizable, the globals below are refreshed every frame and the whole app follows them
     SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT | FLAG_VSYNC_HINT);
-    InitWindow(SCREEN_WIDTH, SCREEN_HEIGHT, WINDOW_NAME); // set width, height and the app name
+    InitWindow(SCREEN_WIDTH, SCREEN_HEIGHT, "Gunsmith"); // set width, height and the app name
     SetWindowMinSize(MIN_WIDTH, MIN_HEIGHT); // the bars stop fitting below this
     SetTargetFPS(60); // set fps
     SetExitKey(KEY_NULL); // escape deselects, it does not quit

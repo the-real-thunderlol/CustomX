@@ -118,7 +118,7 @@ struct ScreenStateMachine {
     void open () {
         theme.open();
         for (int i = 0; i < PART_TYPE_COUNT; i++) type_list += string(i > 0 ? ";" : "") + PART_TYPE_NAMES[i];
-        viewport.open();
+        viewport.open(true);
         for (int i = 0; i < 2; i++) compare_view[i].open();
         arrange();
     }
@@ -213,6 +213,7 @@ struct ScreenStateMachine {
     void drawStatus (Workbench& bench) {
         Rectangle strip = {0, SCREEN_HEIGHT - STATUS_HEIGHT, (float)SCREEN_WIDTH, STATUS_HEIGHT};
         theme.bar(strip, false);
+        DrawRectangleRec({strip.x, strip.y + 1, strip.width, strip.height - 1}, theme.panel);      // a shade up from the bar above it
         const char* fps = TextFormat("%d FPS", GetFPS());
         float fps_x = SCREEN_WIDTH - theme.measureSmall(fps) - GAP - 4;
         theme.writeSmall(fps, fps_x, theme.middle(strip, true), theme.muted);
@@ -245,10 +246,8 @@ struct ScreenStateMachine {
             if (!typing() && control && IsKeyPressed(KEY_Y)) bench.redo();
             if (IsKeyPressed(KEY_ESCAPE)) selected = -1;
 
-            if (!type_open) {
-                int clicked = viewport.update(bench.tree, bench.exploded, theme);
-                if (clicked >= 0) select(clicked);
-            }
+            int clicked = viewport.update(bench.tree, bench.exploded, theme, !type_open);
+            if (clicked >= 0) select(clicked);
         }
         if (current == SCREEN_COMPARE) {
             for (int i = 0; i < 2; i++) compare_view[i].update(compare_tree[i], false, theme);
