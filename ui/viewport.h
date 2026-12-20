@@ -31,13 +31,17 @@ const float GRID_DROP     = -1.3f;  // the floor grid, below the longest magazin
 const int   GRID_LINES    = 14;
 const float GRID_STEP     = 0.5f;
 const float SHADOW_LIFT   = 0.005f; // the shadow floats this far over the grid
+const float SHEEN_LIFT    = 0.002f; // the sheen lies between the two
+const float SHEEN         = 0.34f;  // how strongly the floor mirrors the studio, at its brightest
 const Vector3 VIEW_CENTRE = {1.6f, 0.1f, 0};   // the middle of a full rifle
 
-// studio lighting in the fragment shader, all in world space:
-// a warm key from above the camera's left shoulder, a cool rim from behind, a faint bounce from below,
-// Blinn-Phong highlights off both lights, a Fresnel edge, and less ambient on faces turned to the floor.
-// the finish of a part sets how tight and strong the highlights are. its grain is read from the part's own
-// coordinates, so it stays on the part when the part moves: brushed along the bore on metal, stipple on polymer
+// studio showroom lighting in the fragment shader, worked out in linear light:
+// a warm key from above the camera's left shoulder and a cool rim from behind light the matte side of a finish,
+// a procedural studio (charcoal horizon, slate dome, warm floor, three softbox strips) is mirrored by the glossy side.
+// the studio hangs on the camera, so its strips frame the gun from every angle. roughness blurs it, Fresnel and
+// the metal tint weigh it, and an ACES curve rolls the highlights off before the way back to sRGB.
+// the grain is read from the part's own coordinates, so it stays on the part when the part moves:
+// brushed along the bore on metal, stipple on polymer
 const char* LIT_VERTEX =
     "#version 330\n"
     "in vec3 vertexPosition;\n"
@@ -65,6 +69,7 @@ const char* LIT_FRAGMENT =
     "in vec3 fragNormal;\n"
     "in vec4 fragColor;\n"
     "uniform vec4 colDiffuse;\n"
+    "uniform mat4 matView;\n"      // raylib fills this one in for every mesh
     "uniform vec3 viewPos;\n"
     "uniform vec3 keyDir;\n"
     "uniform vec3 rimDir;\n"
@@ -87,36 +92,54 @@ const char* LIT_FRAGMENT =
     "    vec2 y = mix(z.xy, z.zw, f.y);\n"
     "    return mix(y.x, y.y, f.x);\n"
     "}\n"
+    // one softbox: a rectangle facing the gun from direction c, long side along u. blur softens it and spreads its light thinner
+    "float softbox(vec3 R, vec3 c, vec3 u, vec2 size, float blur) {\n"
+    "    c = normalize(c);\n"
+    "    u = normalize(u - c * dot(u, c));\n"
+    "    float ahead = dot(R, c);\n"
+    "    vec2 at = abs(vec2(dot(R, u), dot(R, cross(c, u)))) / max(ahead, 0.05);\n"
+    "    vec2 lit = smoothstep(vec2(-blur), vec2(blur), size - at);\n"
+    "    float falloff = 1.0 - 0.65 * smoothstep(0.0, size.x, at.x);\n"      // hottest in the middle, so a flat face shows a gradient
+    "    return lit.x * lit.y * falloff * smoothstep(0.0, 0.3, ahead) * size.y / (size.y + 0.5 * blur);\n"
+    "}\n"
+    // the studio in view space: x right, y up, z towards the camera
+    "vec3 sampleStudioEnv(vec3 R, float roughness) {\n"
+    "    float blur = mix(0.015, 0.75, roughness * roughness);\n"
+    "    vec3 env = mix(vec3(0.20, 0.22, 0.25), vec3(0.60, 0.72, 0.90), smoothstep(-blur, 0.6 + blur, R.y));\n"
+    "    env += vec3(0.34, 0.27, 0.20) * smoothstep(-0.5 * blur, 0.7 + blur, -R.y);\n"
+    "    env += vec3(5.2, 4.9, 4.5) * softbox(R, vec3(-0.15, 0.80, 0.60), vec3(1, 0, 0), vec2(1.60, 0.11), blur);\n"
+    "    env += vec3(2.3, 2.6, 3.0) * softbox(R, vec3(-0.50, 0.05, 0.85), vec3(0.25, 1, 0), vec2(1.10, 0.13), blur);\n"
+    "    env += vec3(2.4, 2.9, 3.6) * softbox(R, vec3(0.35, 0.50, -0.80), vec3(1, 0, 0), vec2(1.40, 0.16), blur);\n"
+    "    return env;\n"
+    "}\n"
+    "const float EXPOSURE = 0.95;\n"
+    "vec3 aces(vec3 x) {\n"
+    "    return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);\n"
+    "}\n"
     "void main() {\n"
-    "    vec3 n = normalize(fragNormal);\n"
-    "    vec3 v = normalize(viewPos - fragPosition);\n"
+    "    vec3 N = normalize(fragNormal);\n"
+    "    vec3 V = normalize(viewPos - fragPosition);\n"
     "    vec3 grainAt = fragLocal * (uMetallic > 0.5 ? vec3(5.0, 110.0, 110.0) : vec3(140.0));\n"
     "    vec3 spread = fwidth(grainAt);\n"
-    "    float visible = 1.0 - smoothstep(0.6, 1.6, max(spread.x, max(spread.y, spread.z)));\n"     // too small to see, fade it instead of letting it shimmer
+    "    float visible = 1.0 - smoothstep(0.6, 1.6, max(spread.x, max(spread.y, spread.z)));\n"    // too small to see, fade it instead of letting it shimmer
     "    float grain = (noise(grainAt + 200.0) * 2.0 - 1.0) * uGrain * visible;\n"
-    "    vec3 base = fragColor.rgb * colDiffuse.rgb * (1.0 + grain);\n"
-    "    float up = 0.5 + 0.5 * n.y;\n"
-    "    vec3 ambient = mix(vec3(0.13, 0.13, 0.14), vec3(0.36, 0.38, 0.42), up * up);\n"
-    "    float key = max(dot(n, keyDir), 0.0);\n"
-    "    float rim = max(dot(n, rimDir), 0.0);\n"
-    "    float bounce = max(-n.y, 0.0);\n"
-    "    vec3 diffuse = ambient + key * vec3(1.30, 1.16, 1.00) + rim * vec3(0.32, 0.42, 0.60) + bounce * vec3(0.12, 0.10, 0.09);\n"
-    "    diffuse *= 1.0 - 0.45 * uMetallic * uMetallic;\n"                                         // metal gives its light back as highlights
-    "    float smoothness = 1.0 - uRoughness;\n"
-    "    float tight = exp2(2.0 + 7.0 * smoothness);\n"
-    "    float strength = mix(0.10, 1.15, smoothness * smoothness) * (1.0 + 2.0 * grain);\n"
-    "    vec3 tint = mix(vec3(1.0), 0.5 + base, uMetallic * 0.6);\n"
-    "    float keySpec = key > 0.0 ? pow(max(dot(n, normalize(keyDir + v)), 0.0), tight) : 0.0;\n"
-    "    float rimSpec = rim > 0.0 ? pow(max(dot(n, normalize(rimDir + v)), 0.0), max(tight * 0.4, 4.0)) : 0.0;\n"
-    "    float fresnel = pow(1.0 - max(dot(n, v), 0.0), 3.0);\n"
-    "    float sky = smoothstep(-0.1, 0.9, reflect(-v, n).y);\n"                                   // a soft overhead panel, mirrored by smooth finishes
-    "    vec3 color = base * diffuse\n"
-    "               + keySpec * strength * tint * vec3(1.00, 0.93, 0.83)\n"
-    "               + rimSpec * strength * tint * vec3(0.30, 0.41, 0.56)\n"
-    "               + sky * smoothness * smoothness * uMetallic * tint * vec3(0.10, 0.11, 0.13)\n"
-    "               + fresnel * (0.5 + smoothness) * vec3(0.10, 0.13, 0.18);\n"
-    "    color += uHover * (color * 0.22 + vec3(0.035));\n"
-    "    finalColor = vec4(color, fragColor.a);\n"
+    "    vec3 srgb = fragColor.rgb * colDiffuse.rgb * (1.0 + grain);\n"    // on the sRGB colour, so 5% of grain looks like 5%
+    "    vec3 linearBase = pow(max(srgb, 0.0), vec3(2.2));\n"
+    "    float facing = max(dot(N, V), 0.0);\n"
+    "    vec3 F0 = max(mix(vec3(0.04), linearBase, uMetallic), vec3(0.04));\n"    // the floor is the oil film: black metal still shines
+    "    vec3 F = F0 + (max(vec3(0.55 * (1.0 - uRoughness)), F0) - F0) * pow(1.0 - facing, 5.0);\n"    // Schlick, rough finishes keep a duller edge
+    "    float cavity = mix(0.55, 1.0, smoothstep(-1.0, 0.1, N.y));\n"
+    "    vec3 light = mix(vec3(0.16, 0.15, 0.145), vec3(0.40, 0.44, 0.50), 0.5 + 0.5 * N.y);\n"
+    "    light += max(dot(N, keyDir), 0.0) * vec3(1.50, 1.37, 1.22);\n"
+    "    light += max(dot(N, rimDir), 0.0) * vec3(0.35, 0.46, 0.64);\n"
+    "    vec3 diffuse = linearBase * (1.0 - uMetallic) * (1.0 - F) * light;\n"
+    "    vec3 R = mat3(matView) * reflect(-V, N);\n"
+    "    float lift = mix(1.8, 1.0, smoothstep(0.0, 0.12, dot(linearBase, vec3(0.2126, 0.7152, 0.0722))));\n"     // black finishes live off their reflections, show them more
+    "    vec3 specular = sampleStudioEnv(normalize(R), uRoughness) * F * lift * (1.0 + 2.0 * grain);\n"
+    "    vec3 color = (diffuse + specular) * cavity;\n"
+    "    color += uHover * (color * 0.45 + vec3(0.012));\n"
+    "    color = aces(color * EXPOSURE);\n"
+    "    finalColor = vec4(pow(color, vec3(1.0 / 2.2)), fragColor.a);\n"
     "}\n";
 
 // what a part is made of, as the shader sees it
@@ -628,29 +651,18 @@ struct Viewport3D {
         }
     }
 
-    // a soft dark ellipse on the floor under the gun, wider and fainter as the parts fly apart.
+    // an ellipse on the floor. shade(ring, point) sets the colour of every corner, ring runs from 0 in the middle to 1.
     // it never writes depth, so it cannot fight the grid or hide a part
-    void drawShadow (const vector<Placed_Part>& placed) const {
-        if (placed.empty()) return;
-        BoundingBox all = sceneBox(placed[0]);
-        for (const Placed_Part& part : placed) {
-            BoundingBox box = sceneBox(part);
-            all.min = Vector3Min(all.min, box.min);
-            all.max = Vector3Max(all.max, box.max);
-        }
-        Vector3 middle = Vector3Lerp(all.min, all.max, 0.5f);
-        float radius_x = (all.max.x - all.min.x) * 0.5f * (1.12f + 0.10f * explode);
-        float radius_z = (all.max.z - all.min.z) * 0.5f + 0.42f + 0.20f * explode;
-        float darkness = 0.62f - 0.20f * explode;
+    template <typename Shade>
+    static void drawPool (Vector3 middle, float radius_x, float radius_z, Shade shade) {
         const int rings = 14, slices = 48;
-
         auto corner = [&](int ring, int slice) {
             float r = (float)ring / rings, angle = slice * 2 * PI / slices;
-            float fade = (1 - r * r) * (1 - r * r);
-            rlColor4f(0, 0, 0, darkness * fade);
-            rlVertex3f(middle.x + radius_x * r * cosf(angle), GRID_DROP + SHADOW_LIFT, middle.z - radius_z * r * sinf(angle));
+            Vector3 at = {middle.x + radius_x * r * cosf(angle), middle.y, middle.z - radius_z * r * sinf(angle)};
+            shade(r, at);
+            rlVertex3f(at.x, at.y, at.z);
         };
-        rlDrawRenderBatchActive();      // the grid goes down before the depth mask changes
+        rlDrawRenderBatchActive();      // what is under it goes down before the depth mask changes
         rlDisableDepthMask();
         rlBegin(RL_TRIANGLES);
         for (int ring = 0; ring < rings; ring++) {
@@ -662,6 +674,36 @@ struct Viewport3D {
         rlEnd();
         rlDrawRenderBatchActive();
         rlEnableDepthMask();
+    }
+
+    // the floor right under the gun: a satin sheen that mirrors a softbox behind the gun and moves with the camera,
+    // and over it a soft dark shadow, wider and fainter as the parts fly apart
+    void drawContact (const vector<Placed_Part>& placed) const {
+        if (placed.empty()) return;
+        BoundingBox all = sceneBox(placed[0]);
+        for (const Placed_Part& part : placed) {
+            BoundingBox box = sceneBox(part);
+            all.min = Vector3Min(all.min, box.min);
+            all.max = Vector3Max(all.max, box.max);
+        }
+        Vector3 middle = Vector3Lerp(all.min, all.max, 0.5f);
+        float radius_x = (all.max.x - all.min.x) * 0.5f * (1.12f + 0.10f * explode);
+        float radius_z = (all.max.z - all.min.z) * 0.5f + 0.42f + 0.20f * explode;
+        float darkness = 0.62f - 0.20f * explode;
+
+        Vector3 softbox = Vector3Normalize({-sinf(yaw), 0.55f, -cosf(yaw)});
+        middle.y = GRID_DROP + SHEEN_LIFT;
+        drawPool(middle, radius_x * 1.30f, radius_z + 1.10f, [&](float r, Vector3 at) {
+            Vector3 mirrored = Vector3Normalize(Vector3Subtract(at, camera.position));
+            mirrored.y = -mirrored.y;
+            float glint = powf(fmaxf(Vector3DotProduct(mirrored, softbox), 0), 10);
+            float fade = (1 - r * r) * (1 - r * r);
+            rlColor4f(0.46f, 0.52f, 0.62f, SHEEN * fade * (0.25f + 0.75f * glint));
+        });
+        middle.y = GRID_DROP + SHADOW_LIFT;
+        drawPool(middle, radius_x, radius_z, [&](float r, Vector3) {
+            rlColor4f(0, 0, 0, darkness * (1 - r * r) * (1 - r * r));
+        });
     }
 
     // dark studio sweep with a soft slate glow behind the gun
@@ -721,7 +763,7 @@ struct Viewport3D {
         drawBackdrop(theme);
         BeginMode3D(camera);
         drawFloor(theme);
-        drawShadow(placed);
+        drawContact(placed);
         for (const Placed_Part& part : placed) {
             Vector3 at = To_Scene(part.at);
             applyFinish(part.part->type);
