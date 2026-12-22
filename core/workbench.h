@@ -213,9 +213,21 @@ struct Workbench {
         return fail("Could not write " + file("guns.csv") + " and " + file("gun_parts.csv"));
     }
 
+    // above every ID in the catalogue and every ID a saved gun still refers to,
+    // so a deleted part's ID is never handed to a different part
+    int nextPartId () {
+        int highest = catalogue.maxId();
+        for (GunNode* gun = guns.head; gun != NULL; gun = gun->next) {
+            for (int id : gun->partIds) {
+                if (id > highest) highest = id;
+            }
+        }
+        return highest + 1;
+    }
+
     // a new catalogue record for a part on the gun, under a new ID
     void storePart (Gun_Part* part) {
-        part->part_id = catalogue.maxId() + 1;
+        part->part_id = nextPartId();
         part->created = Time_Text("%Y-%m-%dT%H:%M:%S");
         Gun_Part record = *part;
         Clear_Links(record);

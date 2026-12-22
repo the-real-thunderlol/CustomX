@@ -3,6 +3,7 @@
 #include "raygui.h"
 #include "rlgl.h"
 #include "icons.h"
+#include "text_shortcuts.h"
 #include <cmath>
 #include <string>
 using namespace std;
@@ -315,6 +316,8 @@ struct Theme {
         GuiToggle(area, "", &on);
     }
 
+    mutable TextShortcuts shortcuts;    // one field is edited at a time, so one is enough for all of them
+
     // tag is a fixed word at the left end, inside the box
     void textBox (Rectangle area, char* words, int size, bool& editing, const char* hint = "", const char* tag = "") const {
         box(area, background, editing ? accent : hot(area) ? muted : border);
@@ -327,7 +330,12 @@ struct Theme {
         bool empty = words[0] == '\0' && !editing;
         if (empty) label({field.x + 8, field.y, field.width - 16, field.height}, hint, muted, true);
         BeginScissorMode((int)field.x + 4, (int)field.y, (int)field.width - 8, (int)field.height);     // raygui draws one letter too many
+        if (editing) shortcuts.update(words, size, textBoxCursorIndex);
         if (GuiTextBox(field, words, size, editing)) editing = !editing;
+        if (editing && shortcuts.selected == words) {
+            float left = field.x + GuiGetStyle(TEXTBOX, TEXT_PADDING);
+            DrawRectangleRec({left, field.y + 5, fminf((float)GetTextWidth(words), field.width), field.height - 10}, Fade(accent, 0.35f));
+        }
         EndScissorMode();
         bool on_tag = hot(area) && GetMousePosition().x < field.x;
         if (on_tag && !editing && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) editing = true;

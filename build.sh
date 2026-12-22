@@ -13,6 +13,8 @@ fi
 
 # contraction off: arm64 would fuse multiply-adds, and the same seed could then roll a different gun than on Windows
 CXXFLAGS=(-std=c++17 -O2 -Wall -Wextra -ffp-contract=off)
+# one file for Apple Silicon and Intel, macOS 11 or newer, so the built app opens on other Macs too
+CXXFLAGS+=(-arch arm64 -arch x86_64 -mmacosx-version-min=11.0)
 INCLUDES=(-I. -isystem libs/raylib/include -isystem libs/raygui)
 LIBS=(libs/raylib/lib/macos/libraylib.a -framework Cocoa -framework IOKit -framework CoreVideo -framework OpenGL)
 

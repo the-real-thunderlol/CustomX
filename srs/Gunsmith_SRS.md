@@ -6,10 +6,17 @@
 |---|---|
 | Document | Software Requirements Specification (IEEE 830 structure) |
 | Product | Gunsmith |
-| Version | 1.0 |
-| Date | 2026-12-13 |
+| Version | 2.0 |
+| Date | 2026-12-22 |
 | Tracks | DSA Complex Computing Problem, Software Requirements Engineering |
 | Status | Baseline for semester release |
+
+**Revision history**
+
+| Version | Date | Change |
+|---|---|---|
+| 1.0 | 2026-12-13 | First baseline. |
+| 2.0 | 2026-12-22 | Stakeholder requests: keyboard shortcuts in text fields (FR-21, UC17, TC-32) and unselecting a component by clicking empty space (FR-22, UC18, TC-33). Updated Sections 1.2, 2.2, 3.5.1, 3.5.2, 4, 5.1, 5.2, and 7. |
 
 ---
 
@@ -78,7 +85,8 @@ Gunsmith is a single-window C++17 desktop application built on raylib. It:
 4. Shows the rifle in an interactive 3D viewport with click-drag orbit, scroll zoom, camera reset, and an Explode toggle that separates all components for inspection.
 5. Lets the user recolor individual components, undo and redo up to 50 edits, clear the configuration, save parts and whole guns, list, sort, search, load, compare, and delete saved items.
 6. Exports the assembled rifle or any single part as a glTF 2.0 binary (.glb) file and as a Wavefront (.obj) file with a material (.mtl) file, to a user-specified path, for use in Blender and other 3D tools.
-7. Stores all persistent data in plain CSV files, including developer-editable configuration for part dimension ranges and compatibility rules.
+7. Supports select all, copy, cut, and paste shortcuts in every text field.
+8. Stores all persistent data in plain CSV files, including developer-editable configuration for part dimension ranges and compatibility rules.
 
 **What the product does not do**
 
@@ -253,11 +261,12 @@ Functions are grouped as the user meets them.
 
 **Customize**
 
-- Click a component or its callout to select it.
+- Click a component or its callout to select it; click empty space in the viewport to unselect it.
 - Open a drawer of saved parts compatible with the selected slot and equip one; the part is resized to fit its neighbours.
 - Swap, remove, or recolor a component.
 - Clear the rifle back to the five required parts with default dimensions.
 - Undo and redo up to 50 edits.
+- Select all, copy, cut, and paste in text fields with the keyboard.
 - Equipping is refused, with a message, when the required mount is absent.
 
 **Inspect**
@@ -602,6 +611,34 @@ Each functional requirement states the requirement, its priority, its source, an
 - AC-20.1 The OBJ opens in Blender with one object per part and the MTL colors applied.
 - AC-20.2 The OBJ and MTL are written to the same folder as the GLB with the same base name.
 
+#### FR-21 [S] Text field keyboard shortcuts
+
+**Requirement.** The system shall support select all, copy, cut, and paste keyboard shortcuts in every editable text field: seed, gun name, export path, slot part search, library part search, and library gun search. The shortcuts are Ctrl+A, Ctrl+C, Ctrl+X, and Ctrl+V; macOS builds also accept Cmd in place of Ctrl. Selection covers the whole field. Selecting part of the text, and undo or redo of typing, are not included.
+
+**Source.** Stakeholder request, December 2026.
+
+**Acceptance criteria.**
+- AC-21.1 Select all highlights the whole text of the field being edited.
+- AC-21.2 With the text selected, typing or pasting replaces it, and Backspace or Delete clears it.
+- AC-21.3 Copy places the selected text on the system clipboard and leaves the field unchanged; cut also clears the field. With nothing selected, both do nothing.
+- AC-21.4 With nothing selected, paste inserts at the cursor. Control characters, including line breaks, are removed.
+- AC-21.5 Pasted text that exceeds the field limit is cut off at the limit: 255 bytes for the export path, 63 bytes for every other field. A multi-byte character is never split.
+- AC-21.6 A left or right arrow key, Home, End, Enter, or a mouse click removes the selection without changing the text.
+- AC-21.7 While a text field is being edited, Ctrl+Z and Ctrl+Y do not undo or redo weapon edits (FR-12).
+
+#### FR-22 [S] Unselect a component
+
+**Requirement.** The system shall unselect the selected component when the user clicks empty space in the workbench 3D viewport, or presses Escape. Empty space is any point of the viewport that is not on a component, a callout, or a viewport control.
+
+**Source.** Stakeholder request, December 2026.
+
+**Acceptance criteria.**
+- AC-22.1 With a component selected, a left click on empty space in the viewport leaves no component selected, and the right panel shows its empty state.
+- AC-22.2 Clicking another component or its callout selects that component instead.
+- AC-22.3 Orbit, pan, and zoom keep the selection. A left press that moves more than 4 pixels before release is a drag, not a click.
+- AC-22.4 Clicking the right panel, top bar, bottom bar, or a viewport control does not count as a click on empty space.
+- AC-22.5 Unselecting is a view state only; it changes no part and pushes nothing onto the undo stack.
+
 ### 3.5 External Interface Requirements
 
 #### 3.5.1 User interface
@@ -612,7 +649,7 @@ One raylib window, 1200 by 600 pixels, dark theme from a single `Theme` struct a
 
 | Region | Controls |
 |---|---|
-| Centre | 3D viewport. Left-drag orbit, wheel zoom, middle-drag pan. Click a part or its callout to select it. Callouts: a label per populated slot, projected from the socket position with `GetWorldToScreen`, drawn after `EndMode3D`. |
+| Centre | 3D viewport. Left-drag orbit, wheel zoom, middle-drag pan. Click a part or its callout to select it; click empty space to unselect (FR-22). Callouts: a label per populated slot, projected from the socket position with `GetWorldToScreen`, drawn after `EndMode3D`. |
 | Top bar | Seed text box, Generate Weapon, Generate Part (type dropdown), Explode toggle, Reset Camera, Undo, Redo, Clear All, Library. |
 | Right panel (selected part) | Type, name, dimensions, color picker, Remove, Swap (opens drawer), Save Part. |
 | Drawer (slides over right panel) | Saved parts filtered by the selected slot, sorted by ID, with name search. Click to equip. |
@@ -629,11 +666,13 @@ One raylib window, 1200 by 600 pixels, dark theme from a single `Theme` struct a
 
 Two viewports side by side, one per selected gun, each with independent orbit. Below each viewport a ten-row table of slot and part name. Back button.
 
+**Text fields.** Every text field supports the shortcuts of FR-21 and highlights its text while selected.
+
 **Feedback.** Every refused or failed action writes a one-line message to the status line and to `gunsmith.log`. Messages name the cause: the missing prerequisite part, the 50-step limit, the invalid CSV file and row number, or the export path error.
 
 #### 3.5.2 Hardware interfaces
 
-Mouse: left button orbit and select, middle button pan, wheel zoom. Keyboard: text entry in text boxes, Ctrl+Z undo, Ctrl+Y redo, Escape deselect. No other hardware.
+Mouse: left button orbit, select, and unselect, middle button pan, wheel zoom. Keyboard: text entry in text boxes, Ctrl+Z undo, Ctrl+Y redo, Escape deselect. In text fields: Ctrl+A select all, Ctrl+C copy, Ctrl+X cut, Ctrl+V paste (FR-21). macOS builds also accept Cmd in place of Ctrl. No other hardware.
 
 #### 3.5.3 Software interfaces
 
@@ -744,6 +783,8 @@ Design artifacts refer to Section 5 diagrams. Test cases refer to Appendix E.
 | FR-18 | Reset or clear current configuration | Should | Use Case, State | TC-28 clear restores baseline |
 | FR-19 | Validate CSV structure and rows on load and save | Must | Class, Activity | TC-27 malformed and empty CSV handling |
 | FR-20 | Export weapon model as `.obj` with `.mtl` | Should | Use Case, Sequence | TC-21 OBJ opens in Blender with colors |
+| FR-21 | Select all, copy, cut, paste shortcuts in text fields | Should | Use Case (5.1), Class Diagram (5.2) | TC-32 text field shortcuts |
+| FR-22 | Unselect a component by clicking empty space or Escape | Should | Use Case (5.1), Class Diagram (5.2) | TC-33 unselect component |
 | NFR-01 | Fast UI, query, fit and 3D updates (< 50 ms), 60 FPS | Must | Block Diagram | TC-29 timing and frame rate |
 | NFR-02 | Durable persistence in valid CSV across restarts | Must | Block, Class Diagram | TC-19 restart and confirm data intact |
 | NFR-03 | Deterministic output for identical seed | Must | Sequence, Class Diagram | TC-06 repeat seed twice |
@@ -801,6 +842,8 @@ flowchart LR
         UC14([Delete saved item])
         UC15(["Export GLB / OBJ"])
         UC16(["Edit part_types.csv and rules.csv"])
+        UC17([Use text field shortcuts])
+        UC18(["Select / unselect component"])
     end
 
     Artist --> UC1
@@ -817,6 +860,8 @@ flowchart LR
     Artist --> UC13
     Artist --> UC14
     Artist --> UC15
+    Artist --> UC17
+    Artist --> UC18
     Maintainer --> UC16
     UC3 -. include .-> UC4
     UC3 -. include .-> FIT([Run fit pass])
@@ -1012,6 +1057,12 @@ classDiagram
         +draw(Workbench&)
     }
 
+    class TextShortcuts {
+        +char* selected
+        +update(words, size, cursor)
+        +insert(words, size, cursor, text)
+        +commandDown() bool
+    }
     class ScreenStateMachine {
         +update(Workbench&)
         +drawUI(Workbench&)
@@ -1044,6 +1095,7 @@ classDiagram
     Viewport3D ..> Layout
     ScreenStateMachine ..> Workbench
     ScreenStateMachine *-- Viewport3D
+    ScreenStateMachine ..> TextShortcuts : through Theme.textBox
 ```
 
 ### 5.3 Sequence Diagram: equip a saved part
@@ -1490,6 +1542,8 @@ Column "Where": Harness tests run in `gunsmith_tests.exe` with no window; Manual
 | TC-29 | Timing and frame rate | Manual + Harness | Harness times fit, query, sort on 1,000 parts; app shows FPS counter. | Each under 50 ms; 60 FPS sustained in assembled and exploded views. | NFR-01 |
 | TC-30 | RTM audit | Review | For every ID in Section 3, find its RTM row, artifact, and test. | No ID missing; every test ID exists in Appendix E. | BR-06, NFR-10 |
 | TC-31 | Resource cleanup | Harness + Manual | Harness: allocation counter after full scenario and teardown. App: open, use every screen, quit. | Counter zero; application exits with code 0 and no raylib leak warnings. | NFR-13 |
+| TC-32 | Text field shortcuts | Manual | In each of the six text fields: type text, select all, copy, type over it, cut, paste. In a 63-byte field paste 100 characters, then paste text with a line break. Press Ctrl+Z while editing. On macOS repeat with Cmd. | Text is highlighted, replaced, cut, and pasted as in FR-21; 63 characters kept; line break removed; weapon unchanged by Ctrl+Z while editing. | FR-21 |
+| TC-33 | Unselect component | Manual | Select Grip; click empty space. Select Grip again; drag to orbit, zoom, and click the right panel; click the Barrel callout; press Escape. | First click unselects Grip. Orbit, zoom, and the panel click keep Grip selected; the callout click selects Barrel; Escape unselects it. Undo stack unchanged. | FR-22 |
 
 ---
 
@@ -1507,6 +1561,7 @@ Column "Where": Harness tests run in `gunsmith_tests.exe` with no window; Manual
 | Callout | 3.5.1 |
 | Catalogue | 1.3, FR-03, FR-05, A.1 |
 | Clear All | FR-18, FR-12, TC-28 |
+| Clipboard | FR-21, TC-32 |
 | Color | FR-08, A.1, D.1, D.2 |
 | Compare | FR-14, 3.5.1, TC-20 |
 | Connector | 1.3, FR-09, C.2 |
@@ -1540,6 +1595,8 @@ Column "Where": Harness tests run in `gunsmith_tests.exe` with no window; Manual
 | RTM | Section 4, NFR-10, TC-30 |
 | Rules | FR-06, SR-08, A.5, Appendix B |
 | Seed | 1.3, FR-02, NFR-03, TC-06 |
+| Selection | FR-22, 3.5.1, 3.5.2, TC-33 |
+| Shortcuts, keyboard | FR-21, 3.5.2, TC-32 |
 | Slot | 1.3, FR-01, FR-05 |
 | Sorting | FR-07, TC-13 |
 | Spine | 1.3, 5.6, C.2 |

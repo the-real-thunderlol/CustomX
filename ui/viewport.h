@@ -22,6 +22,7 @@ const float EXPLODE_TIME  = 0.25f;  // seconds the parts take to fly apart or ba
 const float HOVER_EASE    = 14;     // how fast a part lights up under the mouse
 const float LONGEST_FRAME = 0.05f;  // a stalled frame counts as this long, so nothing jumps
 const float CLICK_SLOP    = 4;      // pixels the mouse may travel and still count as a click
+const int   CLICK_EMPTY   = -2;     // update returns this for a click that hit no part
 const float CALLOUT_ROW   = 22;
 const float CALLOUT_EDGE  = 8;      // labels stay this far inside the viewport
 const float OPTIC_CLEAR   = 14;     // between the receiver's label and the optic
@@ -607,7 +608,8 @@ struct Viewport3D {
         return nearest;
     }
 
-    // mouse over the viewport: left drag orbits, middle drag pans, wheel zooms. returns the slot that was clicked, -1 for none.
+    // mouse over the viewport: left drag orbits, middle drag pans, wheel zooms. returns the slot that was clicked,
+    // CLICK_EMPTY for a click beside the gun, -1 for no click.
     // while something else owns the mouse (live is false) the motion goes on and the input is ignored
     int update (WeaponTree& tree, bool exploded, const Theme& theme, bool live = true) {
         Vector2 mouse = GetMousePosition();
@@ -653,6 +655,7 @@ struct Viewport3D {
         ////// move first, then pick, so the mouse hits what this frame draws
         animate(exploded);
         int clicked = live && released ? pick(tree, mouse, theme) : -1;
+        if (live && released && clicked < 0) clicked = CLICK_EMPTY;
         bool hovering = workbench && inside && pill < 0 && !orbiting && !panning && IsCursorOnScreen();
         hovered = hovering ? pick(tree, mouse, theme) : -1;
         animateGlow();

@@ -249,6 +249,7 @@ struct ScreenStateMachine {
 
             int clicked = viewport.update(bench.tree, bench.exploded, theme, !type_open);
             if (clicked >= 0) select(clicked);
+            else if (clicked == CLICK_EMPTY) selected = -1;     // the dropdown keeps its type, as with escape
         }
         if (current == SCREEN_COMPARE) {
             for (int i = 0; i < 2; i++) compare_view[i].update(compare_tree[i], false, theme);
