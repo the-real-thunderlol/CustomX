@@ -16,7 +16,7 @@
 | Version | Date | Change |
 |---|---|---|
 | 1.0 | 2026-12-13 | First baseline. |
-| 2.0 | 2026-12-22 | Stakeholder requests: keyboard shortcuts in text fields (FR-21, UC17, TC-32) and unselecting a component by clicking empty space (FR-22, UC18, TC-33). Updated Sections 1.2, 2.2, 3.5.1, 3.5.2, 4, 5.1, 5.2, and 7. |
+| 2.0 | 2026-12-22 | Stakeholder requests: keyboard shortcuts in text fields (FR-21, UC17, TC-32) and unselecting a component by clicking empty space (FR-22, UC18, TC-33). Added harness tests TC-34 to TC-36. Corrected AC-09.1, AC-09.2, AC-14.2, TC-08, TC-12, TC-27, and the program names. Updated Sections 1.2, 2.2, 3.4 to 3.7, 3.9, 4, 5.1, 5.2, 5.7, 7, and Appendix E. |
 
 ---
 
@@ -483,8 +483,8 @@ Each functional requirement states the requirement, its priority, its source, an
 **Source.** BR-02, user answer: geometric fit.
 
 **Acceptance criteria.**
-- AC-09.1 For every joint, the two connector rectangles are equal after the fit pass.
-- AC-09.2 Magazine, Trigger, and Grip widths sum to at most Receiver length; they are scaled proportionally when they would exceed it.
+- AC-09.1 After the fit pass every joint follows Appendix C.2: Stock and Handguard connectors equal the Receiver, the Barrel fits inside its mount, and the Muzzle is larger than the Barrel.
+- AC-09.2 Magazine, Trigger, and Grip lengths sum to at most Receiver length minus 10; they are scaled proportionally when they would exceed it.
 - AC-09.3 No two parts overlap in the assembled layout, verified by bounding-box intersection in the harness.
 - AC-09.4 The fit pass completes in under 50 ms.
 
@@ -543,7 +543,7 @@ Each functional requirement states the requirement, its priority, its source, an
 
 **Acceptance criteria.**
 - AC-14.1 Loading a saved gun rebuilds the weapon tree from `gun_parts.csv` by AVL lookup of each part ID and runs the fit pass.
-- AC-14.2 Deleting a part removes it from the AVL (with rebalancing) and from `parts.csv`; a saved gun that referenced it loads with that slot empty, or with the default required part if the slot is required, and a warning is logged.
+- AC-14.2 Deleting a part removes it from the AVL (with rebalancing) and from `parts.csv`; a saved gun that referenced it loads with that slot empty, or with the default required part if the slot is required, and a warning is logged. The ID of a deleted part is not given to another part while a saved gun still refers to it.
 - AC-14.3 Deleting a gun unlinks its node from the doubly linked list and removes its rows from both gun CSV files.
 - AC-14.4 Compare shows two guns in two viewports with independent orbit and lists the part name in each of the ten slots for both.
 - AC-14.5 Next and Previous buttons cycle through saved guns in list order.
@@ -714,7 +714,7 @@ Mouse: left button orbit, select, and unselect, middle button pan, wheel zoom. K
 | NFR-12 | [S] | CSV records shall use a comma delimiter, a header row, RFC 4180 quoting, and UTF-8 encoding, so external tools and scripts can parse them. |
 | DC-01 | [M] | The core engine shall include no raylib, raygui, or operating-system header. It shall compile as part of the console harness without the presentation layer. |
 | DC-02 | [M] | The N-ary weapon tree, AVL catalogue, dual stacks, doubly linked list, and sort routines shall be hand-written. Standard containers are not used for these roles. |
-| DC-03 | [M] | The whole project shall build with one `g++` invocation per target (`gunsmith.exe`, `gunsmith_tests.exe`) from `build.bat`, with flags `-std=c++17 -O2 -Wall -Wextra`. |
+| DC-03 | [M] | The whole project shall build with one `g++` invocation per target (`CustomX Build`, `CustomX Tests`; `.exe` on Windows) from `build.bat`, or `build.sh` on macOS, with flags `-std=c++17 -O2 -Wall -Wextra`. |
 | DC-04 | [M] | Exported GLB files shall conform to glTF 2.0 and use metres (model units multiplied by 0.001). |
 
 ### 3.8 Attributes
@@ -739,7 +739,7 @@ Mouse: left button orbit, select, and unselect, middle button pan, wheel zoom. K
 | NFR-10 | [M] | Every requirement in this document shall appear in the RTM (Section 4) with a MoSCoW priority, at least one design artifact, and at least one test case. |
 | NFR-14 | [M] | The following are out of scope for this release and shall not be implemented: weapon combat statistics or ballistics, playable FPS combat, physics or AI bots, multiplayer or networking, online accounts, external 3D model import, and SQLite or any database. Future candidates (graph-based compatibility rules, cosmetic skins, JSON import and export, additional weapon classes) are recorded here and nowhere else. |
 | OR-01 | [M] | Logging: `gunsmith.log` shall be opened in append mode at startup; each entry is `YYYY-MM-DD HH:MM:SS LEVEL message`. Levels: INFO, WARN, ERROR. |
-| OR-02 | [M] | Console harness: `gunsmith_tests.exe` shall run every test case in Appendix E tagged Harness, print one line per test with PASS or FAIL, and exit with a non-zero code if any test fails. |
+| OR-02 | [M] | Console harness: `CustomX Tests` shall run every test case in Appendix E tagged Harness, print one line per test with PASS or FAIL, and exit with a non-zero code if any test fails. |
 
 ---
 
@@ -757,7 +757,7 @@ Design artifacts refer to Section 5 diagrams. Test cases refer to Appendix E.
 | BR-06 | Full SRE traceability across SRS, UML, RTM, tests | Must | RTM (4), all diagrams (5) | TC-30 RTM completeness audit |
 | SR-01 | Standalone offline desktop execution | Must | Deployment Diagram (5.7) | TC-01 run with network disconnected |
 | SR-02 | Decoupled core, CSV persistence, UI and 3D layers | Must | Block Diagram, Class Diagram | TC-02 compile core and CSV tests without UI |
-| SR-03 | Headless console test harness | Must | Class Diagram | TC-03 execute harness |
+| SR-03 | Headless console test harness | Must | Class Diagram | TC-03 execute harness, TC-34, TC-35 |
 | SR-04 | Read and write weapons and parts via plain CSV | Must | Block Diagram, Class Diagram | TC-19 CSV round trip |
 | SR-05 | Single window with 3D viewport and UI | Must | Block Diagram, Activity Diagram | TC-25 launch and navigate screens |
 | SR-06 | Export assembled weapon or part to `.glb` | Must | Block Diagram, Sequence (5.3) | TC-21 export and load in Blender |
@@ -776,7 +776,7 @@ Design artifacts refer to Section 5 diagrams. Test cases refer to Appendix E.
 | FR-11 | Explode toggle with separated parts | Must | Use Case, State, 10-Part Layout | TC-16 explode and reassemble |
 | FR-12 | Dual-stack undo and redo up to 50 steps | Must | Sequence, State, Class Diagram | TC-17 undo and redo sequence, TC-18 50-step cap |
 | FR-13 | Save whole guns and individual components | Must | Use Case, Activity | TC-19 save gun and part to CSV |
-| FR-14 | View, load, compare, delete saved guns and parts | Must | Use Case, Activity | TC-20 load, compare, delete |
+| FR-14 | View, load, compare, delete saved guns and parts | Must | Use Case, Activity | TC-20 load, compare, delete, TC-35 list order, TC-36 deleted part ID |
 | FR-15 | Export weapon model as `.glb` | Must | Use Case, Sequence | TC-21 export and inspect in Blender, TC-22 validator |
 | FR-16 | Custom file name or export path | Should | Use Case, Activity | TC-23 export to custom path |
 | FR-17 | Build models from CSV or seed with fallback | Must | Block, Sequence, State | TC-27 malformed row yields placeholder |
@@ -802,7 +802,7 @@ Design artifacts refer to Section 5 diagrams. Test cases refer to Appendix E.
 | NFR-01a | Startup under 2 seconds with 1,000 parts and 200 guns | Must | Block Diagram, Activity (5.4) | TC-29 startup timing |
 | NFR-01b | GLB and OBJ export under 500 ms | Should | Sequence (5.3) | TC-29 export timing |
 | DC-01 | Core engine includes no raylib, raygui, or OS header | Must | Block Diagram, Class Diagram | TC-02 header grep and harness build |
-| DC-02 | Tree, AVL, stacks, list, and sort hand-written | Must | Class Diagram | TC-02 code review |
+| DC-02 | Tree, AVL, stacks, list, and sort hand-written | Must | Class Diagram | TC-02 code review, TC-34, TC-35 |
 | DC-03 | One g++ invocation per target from `build.bat` | Must | Deployment Diagram (5.7) | TC-26 clean build |
 | DC-04 | GLB conforms to glTF 2.0 in metres | Must | Export structure (D.1) | TC-22 validator |
 | A-01 | No network, credentials, or privileges; files only in app folder and export path | Must | Deployment Diagram | TC-01, TC-23 |
@@ -1273,8 +1273,8 @@ flowchart LR
 flowchart TB
     subgraph PC["Studio workstation (Windows 10/11, OpenGL 3.3)"]
         subgraph Folder["Gunsmith folder"]
-            EXE["gunsmith.exe<br/>(raylib static, raygui, core, storage)"]
-            TEST["gunsmith_tests.exe<br/>(core, storage)"]
+            EXE["CustomX Build.exe<br/>(raylib static, raygui, core, storage)"]
+            TEST["CustomX Tests.exe<br/>(core, storage)"]
             DATA["data/<br/>parts.csv, guns.csv, gun_parts.csv,<br/>part_types.csv, rules.csv"]
             EXPORTS["exports/<br/>*.glb, *.obj, *.mtl"]
             LOG["gunsmith.log"]
@@ -1507,22 +1507,22 @@ One `newmtl` per part. Single-part export writes one object and one material.
 
 ### Appendix E: Test Cases
 
-Column "Where": Harness tests run in `gunsmith_tests.exe` with no window; Manual tests are performed in the application; Review tests are document or code inspections.
+Column "Where": Harness tests run in `CustomX Tests` with no window; Manual tests are performed in the application; Review tests are document or code inspections.
 
 | ID | Title | Where | Steps | Expected result | Covers |
 |---|---|---|---|---|---|
 | TC-01 | Offline full workflow | Manual | Disable all network adapters. Generate, explode, recolor, save, export. | Every action succeeds; no error about connectivity. | BR-01, SR-01, NFR-06 |
 | TC-02 | Layer separation | Review + build | Grep core sources for `raylib.h`, `raygui.h`. Build harness without raylib library. | No matches; harness links and runs. | BR-04, SR-02, NFR-08 |
-| TC-03 | Harness run | Harness | Run `gunsmith_tests.exe`. | All Harness tests print PASS; exit code 0. | SR-03, BR-04 |
+| TC-03 | Harness run | Harness | Run `CustomX Tests`. | All Harness tests print PASS; exit code 0. | SR-03, BR-04 |
 | TC-04 | Scope sign-off | Review | Team reads 1.2 and 3.9 against the implementation. | No excluded feature present; every Must present. | BR-05, NFR-14 |
 | TC-05 | Ten slots populated | Harness | Generate with seed "tc05". | Tree count is 10; each of the ten types found once; `hasRequiredParts()` true. | FR-01 |
 | TC-06 | Deterministic seed | Harness | Generate with seed "alpha" twice into two trees; generate with "beta". | First two trees equal field by field; third differs in at least one dimension. | FR-02, BR-02, NFR-03 |
 | TC-07 | Single-part generation | Harness | Generate "tc07"; record all parts; generate part Optic with "x". | Only Optic changed; fit constraints still hold. | FR-02 |
-| TC-08 | Assemble from catalogue | Harness | Load a catalogue of 10 saved parts; equip each by ID into a cleared tree. | All equips succeed; tree equals the saved dimensions after fit. | FR-03 |
+| TC-08 | Assemble from catalogue | Harness | Load a catalogue of 10 saved parts; equip each by ID into a cleared tree. | All equips succeed; rolled dimensions equal the saved ones, fitted dimensions follow Appendix C.2, and the saved records are unchanged. | FR-03 |
 | TC-09 | Blocked equip and rule override | Harness | Clear tree; equip Foregrip. Then write `rules.csv` with Foregrip requiring Stock; reload; equip Foregrip with Handguard present but no Stock. | Both refused; reason names the missing part; undo stack unchanged; log has WARN. | FR-06, SR-08, NFR-04, NFR-11 |
 | TC-10 | Equip, swap, remove | Harness | Equip Handguard, equip Foregrip, swap Foregrip, remove Handguard, attempt remove Barrel. | Foregrip gone with Handguard; Barrel linked to Receiver; Barrel removal refused; four commands recorded. | FR-04 |
 | TC-11 | Filter per slot | Harness | Catalogue with 3 Optics, 2 Stocks, 1 Foregrip; query each slot. | Each query returns only matching type, ascending ID; query time under 50 ms with 1,000 parts. | FR-05, NFR-01 |
-| TC-12 | Fit and no overlap | Harness | Generate 1,000 seeds. | For every seed, all F1 to F9 hold and no bounding boxes intersect. | FR-09, BR-02 |
+| TC-12 | Fit and no overlap | Harness | Generate 1,000 seeds; repeat each without the Handguard; fit one gun of oversized parts. | In every case F1 to F8 hold and no bounding boxes intersect; for every seed a part outside its range is logged (F9). | FR-09, BR-02 |
 | TC-13 | Sort and search | Harness | 50 parts with mixed names; sort by name, type, ID; search "grip". | Orders correct and stable; search returns only names containing "grip" in any case. | FR-07 |
 | TC-14 | Recolor one part | Manual | Select Stock, set red. | Stock red; others unchanged; Undo restores; export material matches. | FR-08 |
 | TC-15 | Viewport controls | Manual | Drag, scroll, Reset Camera. | Yaw and pitch change; zoom clamps; reset restores default. | FR-10 |
@@ -1537,13 +1537,16 @@ Column "Where": Harness tests run in `gunsmith_tests.exe` with no window; Manual
 | TC-24 | End-to-end | Manual | Generate, equip saved optic, recolor, save gun, export, restart, load, export again. | Both exports byte-identical. | BR-03 |
 | TC-25 | Screen navigation | Manual | Visit Workbench, Library, Compare, back. | Every screen draws; same theme; all labelled controls respond. | SR-05, NFR-07 |
 | TC-26 | Clean build and portability | Manual | Delete executables; run `build.bat`; copy folder elsewhere; run. | Build succeeds with no warnings as errors; application runs from the copy and finds `data/`. | SR-07, NFR-09 |
-| TC-27 | Malformed and empty CSV | Harness | `parts.csv` with 3 good rows, 1 short row, 1 non-numeric row; delete `guns.csv`. | 3 parts loaded, 2 WARN entries; no guns, no error; bad part loads as placeholder when referenced. | FR-17, FR-19, NFR-05 |
+| TC-27 | Malformed and empty CSV | Harness | `parts.csv` with 3 good rows, 1 short row, 1 non-numeric row. Run 1: no `guns.csv`. Run 2: a saved gun that uses the non-numeric row. Run 3: empty `parts.csv`. | Run 1: 3 parts loaded, 2 WARN entries, no guns, no error. Run 2: the bad part loads as a placeholder with a WARN. Run 3: no parts, no crash. | FR-17, FR-19, NFR-05 |
 | TC-28 | Clear All | Harness | Generate; Clear All; Undo. | After clear: exactly five defaults; after undo: previous tree restored. | FR-18 |
 | TC-29 | Timing and frame rate | Manual + Harness | Harness times fit, query, sort on 1,000 parts; app shows FPS counter. | Each under 50 ms; 60 FPS sustained in assembled and exploded views. | NFR-01 |
 | TC-30 | RTM audit | Review | For every ID in Section 3, find its RTM row, artifact, and test. | No ID missing; every test ID exists in Appendix E. | BR-06, NFR-10 |
 | TC-31 | Resource cleanup | Harness + Manual | Harness: allocation counter after full scenario and teardown. App: open, use every screen, quit. | Counter zero; application exits with code 0 and no raylib leak warnings. | NFR-13 |
 | TC-32 | Text field shortcuts | Manual | In each of the six text fields: type text, select all, copy, type over it, cut, paste. In a 63-byte field paste 100 characters, then paste text with a line break. Press Ctrl+Z while editing. On macOS repeat with Cmd. | Text is highlighted, replaced, cut, and pasted as in FR-21; 63 characters kept; line break removed; weapon unchanged by Ctrl+Z while editing. | FR-21 |
 | TC-33 | Unselect component | Manual | Select Grip; click empty space. Select Grip again; drag to orbit, zoom, and click the right panel; click the Barrel callout; press Escape. | First click unselects Grip. Orbit, zoom, and the panel click keep Grip selected; the callout click selects Barrel; Escape unselects it. Undo stack unchanged. | FR-22 |
+| TC-34 | AVL balance | Harness | Insert 1,000 parts, half in ID order and half scattered; remove every third ID. | Every node stays balanced after each insert and removal; in-order traversal is ascending; search finds only the remaining IDs. | DC-02, SR-03 |
+| TC-35 | Linked list | Harness | Append five guns; walk with Next and Previous; delete a middle, the first, and the last gun. | Both directions visit every remaining gun in order and wrap around. | FR-14, DC-02, SR-03 |
+| TC-36 | Deleted part ID is not reused | Harness | Save a gun; delete its newest part; restart; save a new part of the same type; load the gun. | The new part has a different ID; the gun loads with the default part or an empty slot, and a WARN is logged. | FR-14 |
 
 ---
 
@@ -1553,7 +1556,7 @@ Column "Where": Harness tests run in `gunsmith_tests.exe` with no window; Manual
 |---|---|
 | Acceptance criteria | 3.4 |
 | Assembled layout | 1.3, C.3, FR-11 |
-| AVL tree | 1.3, 2.1, FR-05, FR-07, FR-13, FR-14, 5.2 |
+| AVL tree | 1.3, 2.1, FR-05, FR-07, FR-13, FR-14, 5.2, TC-34 |
 | Barrel | FR-01, Appendix B, C |
 | Block diagram | 2.1 |
 | Blender | 1.2, 2.1, 2.4, FR-15, FR-20, TC-21 |
@@ -1586,7 +1589,7 @@ Column "Where": Harness tests run in `gunsmith_tests.exe` with no window; Manual
 | Offline | SR-01, NFR-06, TC-01 |
 | Orbit | FR-10, 5.5, TC-15 |
 | Out of scope | 1.2, BR-05, NFR-14 |
-| Part ID | 1.3, A.1, FR-05 |
+| Part ID | 1.3, A.1, FR-05, TC-36 |
 | Placeholder | FR-17, TC-27 |
 | PRNG, xorshift64\* | 1.3, FR-02 |
 | raygui | 1.3, 2.5, 3.5.3 |
